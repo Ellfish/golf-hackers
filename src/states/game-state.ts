@@ -14,9 +14,10 @@ import type { TrailBuffer } from '../systems/trail';
  *     tee, counters read 0, label MISS, result hold, reset);
  *   - R (hidden): aborts SWING / FLIGHT / ROLL / RESULT straight to READY.
  * IMPACT (club sweep, M5) and FLY-BACK (drone camera, M6) stay scaffolding stubs;
- * the camera is static in M4, so RESULT hands straight back to READY (instant
- * ball re-tee + counter/label reset). RESULT is auto-expire only in M4 — the
- * any-input skip + its double-trigger guard are M7.
+ * RESULT hands straight back to READY (instant ball re-tee + counter/label reset;
+ * M4.5 interim: the FLIGHT arc-preview re-aim is cut back to the tee framing in
+ * READY). RESULT is auto-expire only in M4 — the any-input skip + its
+ * double-trigger guard are M7.
  *
  * Transitions are returned by `update` (time-driven) and `onGesture`
  * (event-driven); `null` means "stay". main.ts applies the transition and routes
@@ -58,6 +59,14 @@ export interface GameContext {
   freezeTrail(): void;
   /** Empties the trail and restores full ribbon opacity (launch / READY). */
   clearTrail(): void;
+  /**
+   * M4.5 interim arc preview: starts the eased tee → arc camera re-aim for a flying
+   * shot (called once at FLIGHT enter with the solved launch plan; no-op for MISS /
+   * disabled). Superseded by M6's drone follow.
+   */
+  previewShot(plan: LaunchParams): void;
+  /** M4.5 interim: instant cut back to the tee framing (READY / R abort). */
+  cutCameraToTee(): void;
   /** Latest classified outcome (null while a swing is in progress); null-safe for the debug overlay. */
   outcome: Outcome | null;
   /** Spawn position of the current/last swing, ring-radius units (debug overlay / tests). */

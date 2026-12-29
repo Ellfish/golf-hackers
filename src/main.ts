@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { config } from './config';
 import { parseUrlParams } from './systems/url-params';
-import { createCamera } from './systems/camera';
+import { createCameraRig } from './systems/camera';
 import { createInput } from './systems/input';
 import { createCrosshair } from './systems/crosshair';
 import { createUiOverlay } from './systems/ui';
@@ -40,6 +40,12 @@ import './styles/debug.css';
  *       sweep (M5) and FLY-BACK (M6) remain stubs; RESULT auto-expires over
  *       `anim.resultHoldSeconds` (any-input skip is M7). R (hidden) aborts any
  *       active state straight to READY with a clean reset.
+ *   M4.5: INTERIM arc-preview framing (temporary; M6's drone follow replaces it) —
+ *       at FLIGHT enter the camera keeps the tee position and eases once to the
+ *       framing that fits the closed-form flight arc (systems/arc-preview.ts +
+ *       camera.ts createCameraRig); READY cuts instantly back to the tee framing;
+ *       MISS never re-aims; SWING is untouched. Debug overlay gains live CAM
+ *       fov / az / el.
  */
 
 // Render-loop constants — NOT gameplay tunables (those live in config.ts).
@@ -55,6 +61,12 @@ const CLEAR_COLOR = 0x000000;
 const MIN_VIEWPORT_PX = 1;
 /** Crosshair debug readout precision: < 0.005 rounds to zero so "-0.00" never shows. */
 const DEBUG_ZERO_EPSILON = 0.005;
+/** Camera aim debug readout precision: < 0.05° rounds to zero so "-0.0°" never shows. */
+const DEBUG_DEG_ZERO_EPSILON = 0.05;
+/** Radians → degrees for the camera aim debug readout. */
+const RAD_TO_DEG = 180 / Math.PI;
+/** Scratch direction vector for the camera debug readout (module-level: never allocated per frame). */
+const debugCamDir = new THREE.Vector3();
 
 interface DebugReadout {
   readonly fps: HTMLElement;
@@ -73,6 +85,9 @@ interface DebugReadout {
   readonly dist: HTMLElement;
   readonly peak: HTMLElement;
   readonly side: HTMLElement;
+  readonly camFov: HTMLElement;
+  readonly camAz: HTMLElement;
+  readonly camEl: HTMLElement;
 }
 
 function requireElement<T extends HTMLElement>(id: string): T {
@@ -87,6 +102,12 @@ function requireElement<T extends HTMLElement>(id: string): T {
 function formatSigned(value: number): string {
   const safe = Math.abs(value) < DEBUG_ZERO_EPSILON ? 0 : value;
   return `${safe < 0 ? '-' : '+'}${Math.abs(safe).toFixed(2)}`;
+}
+
+/** Signed one-decimal degrees for the camera aim debug telemetry (allocates; debug HUD only, ~2 Hz). */
+function formatSignedDeg(value: number): string {
+  const safe = Math.abs(value) < DEBUG_DEG_ZERO_EPSILON ? 0 : value;
+  return `${safe < 0 ? '-' : '+'}${Math.abs(safe).toFixed(1)}°`;
 }
 
 function boot(): void {
@@ -130,9 +151,11 @@ function boot(): void {
   renderer.setClearColor(CLEAR_COLOR, 1);
 
   // --- Scene & camera (M1 stage + M2 aiming rig + M4 trail, framed from config.camera.initial) ---
+  // M4.5: the rig carries the interim arc-preview transition (tee framing + eased re-aim).
   const trailBuffer = createTrailBuffer(config.anim.trail.points);
   const stage = createStage(trailBuffer);
-  const camera = createCamera(1);
+  const cameraRig = createCameraRig(1);
+  const camera = cameraRig.camera;
   const ballCentreY = stage.ball.teeCentreY;
 
   // --- Logic systems: input (steering) → crosshair sim → ball sim → UI overlay ---
@@ -179,6 +202,14 @@ function boot(): void {
     clearTrail: (): void => {
       stage.clearTrail();
     },
+    // M4.5 interim arc preview (M6's drone follow supersedes): FLIGHT enter arms the
+    // eased re-aim from the solved launch plan; READY cuts straight back to the tee.
+    previewShot: (plan): void => {
+      cameraRig.previewArc(plan);
+    },
+    cutCameraToTee: (): void => {
+      cameraRig.cutToTee();
+    },
     outcome: null,
     startX: 0,
     startY: 0,
@@ -214,8 +245,8 @@ function boot(): void {
     // Re-read DPR on every resize: moving the window to another display can change it.
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, MAX_PIXEL_RATIO));
     renderer.setSize(width, height, false); // CSS already pins the canvas to the viewport
-    camera.aspect = width / height;
-    camera.updateProjectionMatrix();
+    // M4.5: also retargets an active arc preview so a portrait/landscape resize still fits.
+    cameraRig.setAspect(width / height);
     stage.setViewport(width, height); // trail ribbon keeps a constant CSS-pixel width
   };
 
@@ -245,6 +276,9 @@ function boot(): void {
       dist: requireElement<HTMLElement>('debug-dist'),
       peak: requireElement<HTMLElement>('debug-peak'),
       side: requireElement<HTMLElement>('debug-x'),
+      camFov: requireElement<HTMLElement>('debug-cam-fov'),
+      camAz: requireElement<HTMLElement>('debug-cam-az'),
+      camEl: requireElement<HTMLElement>('debug-cam-el'),
     };
   }
   let debugWindowSeconds = 0;
@@ -328,6 +362,8 @@ function boot(): void {
       ui.setSteering(0, 0);
     }
 
+    // M4.5: advance the eased tee → arc camera transition (no-op unless one is running).
+    cameraRig.update(dt);
     stage.update(dt, camera);
     renderer.render(stage.scene, camera);
 
@@ -359,6 +395,16 @@ function boot(): void {
         debugReadout.dist.textContent = `${sim.distanceM.toFixed(2)} m`;
         debugReadout.peak.textContent = `${sim.apexM.toFixed(2)} m`;
         debugReadout.side.textContent = `${sim.lateralM < 0 ? '-' : '+'}${Math.abs(sim.lateralM).toFixed(2)} m`;
+
+        // Live camera lens + aim (M4.5 arc preview, assertable headlessly): fov in
+        // degrees; azimuth 0° = straight downrange (−Z), + = right (+X); elevation
+        // 0° = horizontal, + = up. Read from the actual camera every debug tick.
+        camera.getWorldDirection(debugCamDir);
+        debugReadout.camFov.textContent = `${camera.fov.toFixed(1)}°`;
+        debugReadout.camAz.textContent = formatSignedDeg(Math.atan2(debugCamDir.x, -debugCamDir.z) * RAD_TO_DEG);
+        debugReadout.camEl.textContent = formatSignedDeg(
+          Math.asin(Math.max(-1, Math.min(1, debugCamDir.y))) * RAD_TO_DEG,
+        );
 
         const outcome = ctx.outcome;
         if (outcome !== null) {

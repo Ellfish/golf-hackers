@@ -195,6 +195,49 @@ export interface UiConfig {
   timerBar: TimerBarUiConfig;
 }
 
+/**
+ * M4.5 INTERIM — arc-preview framing (TEMPORARY; M6's drone follow supersedes and
+ * removes this block). The static tee camera misses the whole arc (PLAN §10 M4
+ * ball-visibility note), so at FLIGHT enter the camera stays at `initial.pos`
+ * and re-aims ONCE (eased pan/zoom) at the predicted flight arc: the trail ribbon
+ * then reads in frame through FLIGHT → ROLL → RESULT. READY cuts instantly back
+ * to the tee framing; MISS never re-aims; SWING is untouched. No per-frame follow.
+ */
+export interface ArcPreviewConfig {
+  /** Master switch: false = the old M4 static tee camera for the whole shot (no re-aim). */
+  enabled: boolean;
+  /** Narrowest vertical FOV the arc framing may use, degrees (never narrower than the tee fov, 34°). */
+  fovMinDeg: number;
+  /**
+   * Widest vertical FOV the arc framing may use, degrees. If the full arc needs more,
+   * the aim is re-centred on the apex + descent + landing and the earliest climb is
+   * cropped (keeps the important half of the arc framed).
+   */
+  fovMaxDeg: number;
+  /**
+   * Headroom around the projected arc bounds, percent: the required half-frame tangent
+   * is scaled by (1 + marginPct / 100), so the sampled arc fills at most ~1/(1 + margin)
+   * of each frame half-size (≈ 89% at 12%).
+   */
+  marginPct: number;
+  /** Eased tee → arc pan/zoom duration at FLIGHT enter, ms (0 = instant snap). Arc → tee at READY is always an instant cut. */
+  transitionMs: number;
+  /** Easing curve of the tee → arc transition (M4.5 implements 'inOutCubic', the same curve as camera.flyBack). */
+  easing: 'inOutCubic';
+  /**
+   * Flight times before this (seconds after launch) do not bound the frame: the launch
+   * moment sits at an extreme close camera angle and would blow up the span. If the
+   * whole flight is shorter than this, sampling starts at launch instead.
+   */
+  skipFirstSeconds: number;
+  /**
+   * Number of closed-form flight samples from `skipFirstSeconds` to the landing time,
+   * inclusive of both ends (the exact apex point is always added on top). 24–32 keeps
+   * the angular envelope within a few tenths of a degree.
+   */
+  sampleCount: number;
+}
+
 export interface CameraConfig {
   /** Near clip plane, metres (the ball is framed ~0.6 m away, so this stays small). */
   nearM: number;
@@ -206,6 +249,8 @@ export interface CameraConfig {
    * y = scene.tee.heightM − scene.tee.seatDepthM + scene.ball.radiusM.
    */
   initial: { pos: Vec3; lookAt: Vec3; fov: number };
+  /** M4.5 INTERIM arc-preview framing — superseded/removed by M6's drone follow (see ArcPreviewConfig). */
+  arcPreview: ArcPreviewConfig;
   /** Drone chase while the ball flies (M6). */
   follow: {
     /** Wait this long after impact before the camera starts moving, seconds. */
@@ -537,6 +582,19 @@ export const config: GameConfig = {
       pos: [0, 0.25, 0.55],
       lookAt: [0, 0.0475, 0], // ball centre = tee.heightM − tee.seatDepthM + ball.radiusM
       fov: 34,
+    },
+    // M4.5 INTERIM arc preview (TEMPORARY — M6's drone follow supersedes/removes this block).
+    // On FLIGHT enter the camera keeps `initial.pos` and eases once to the framing that fits
+    // the predicted closed-form arc; READY cuts back to the tee framing. MISS never re-aims.
+    arcPreview: {
+      enabled: true, // M4.5 chosen default: on — the static tee framing hides the whole arc (PLAN §10 M4 note)
+      fovMinDeg: 34, // M4.5 chosen default: the tee fov — short arcs (top, chunk, shank) stay at 34° and only re-aim
+      fovMaxDeg: 60, // M4.5 chosen default: cap; widest real fixture on a 390×844 portrait viewport needs ≈48° (hook), desktop ≈46–52° (high-face)
+      marginPct: 12, // M4.5 chosen default: arc fills ≤ ~89% of each frame half-size — headroom for the roll-out past the landing point and UI overlays
+      transitionMs: 250, // M4.5 chosen default: quick eased pan/zoom at launch, ~15 frames at 60 fps
+      easing: 'inOutCubic', // M4.5 chosen default: same curve as camera.flyBack (PLAN §7: eased in-out cubic)
+      skipFirstSeconds: 0.1, // M4.5 chosen default: excludes the launch point (20° below the tee aim at 0.55 m) that would inflate the span; apex time is ≥ 0.2 s for every valid shot, so it is always inside the window
+      sampleCount: 28, // M4.5 chosen default: 28 uniform closed-form samples (+ exact apex) — within the 24–32 guidance
     },
     follow: {
       delaySeconds: 0.45, // PLAN default (§7)

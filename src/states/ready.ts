@@ -9,7 +9,9 @@ import type { GameContext, GameState } from './game-state';
  * trail is emptied, the distance + apex counters are zeroed and hidden, the shot
  * label is hidden, the target rings re-appear around the teed ball and the
  * reticle stays hidden until a swing starts (M2/M3 look). The last outcome stays
- * in `ctx.outcome` for the debug overlay (M3 behaviour).
+ * in `ctx.outcome` for the debug overlay (M3 behaviour). M4.5 interim: READY also
+ * cuts the camera straight back to the tee framing (`ctx.cutCameraToTee()`),
+ * undoing the FLIGHT arc-preview re-aim (M6 replaces this with an animated return).
  *
  * Any fresh keydown (arrows and WASD included — open item #12; browser-reserved
  * keys can't be intercepted and are accepted) or primary pointerdown starts a
@@ -39,6 +41,9 @@ export function createReadyState(ctx: GameContext, getSwingState: () => GameStat
       ctx.shot = null;
       ctx.resetBall();
       ctx.clearTrail();
+      // M4.5 INTERIM arc preview (M6's drone follow supersedes): arc → tee is an
+      // INSTANT CUT here (matching the instant re-tee/reset), not an animated return.
+      ctx.cutCameraToTee();
     },
 
     exit(): void {},

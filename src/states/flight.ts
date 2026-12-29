@@ -16,8 +16,10 @@ import type { GameContext, GameState, GestureKind } from './game-state';
  *   class lands already stopped; ROLL then freezes the trail and moves straight
  *   on to RESULT.)
  *
- * The camera is static in M4 (the trail, blob shadow and counters carry the
- * flight); the drone camera is M6. R aborts to READY at any point.
+ * Camera: M4 kept it static (the trail, blob shadow and counters carried the
+ * flight); M4.5 INTERIM adds `ctx.previewShot(shot)` here — one eased re-aim
+ * from the fixed tee position to frame the predicted arc, static for the rest of
+ * the shot. M6's drone follow supersedes it. R aborts to READY at any point.
  */
 export interface FlightNext {
   roll(): GameState;
@@ -44,6 +46,12 @@ export function createFlightState(ctx: GameContext, next: FlightNext): GameState
       ctx.trail.reset();
       ctx.clearTrail();
       ctx.sim.launch(shot, ctx.trail);
+
+      // M4.5 INTERIM arc preview (M6's drone follow supersedes): re-aim the camera
+      // once at the predicted arc so the whole ribbon reads in frame. No-op for
+      // MISS (never reaches FLIGHT) / disabled; the eased transition runs on the
+      // render loop in main.ts (cameraRig.update).
+      ctx.previewShot(shot);
 
       ctx.ui.resetCounters();
       ctx.ui.setState('flight');

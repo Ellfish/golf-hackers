@@ -11,7 +11,8 @@ import type { GameContext, GameState, GestureKind } from './game-state';
  * frozen final numbers (apex never animates back down).
  *
  * M4 hold is AUTO-EXPIRE ONLY: after `anim.resultHoldSeconds` the state returns
- * to READY (instant ball re-tee, counter/label reset, camera still static).
+ * to READY (instant ball re-tee, counter/label reset; M4.5 interim: the camera
+ * holds the arc-preview framing through RESULT and READY cuts it back to the tee).
  * "Any input skips" + the release/blackout guard that keeps one keypress from
  * both skipping and starting the next swing is M7 — deliberately not here.
  * R (hidden) still aborts straight to READY. Blur/hide pauses; on resume the

@@ -138,6 +138,28 @@ function lerp(a: number, b: number, t: number): number {
   return a + (b - a) * t;
 }
 
+/** Tee clearance = launch height above the ground-contact plane (tee.heightM − tee.seatDepthM), metres. */
+function teeClearanceM(): number {
+  return config.scene.tee.heightM - config.scene.tee.seatDepthM;
+}
+
+/** Teed ball centre height = launch height above the ground, metres (ground contact = ball radius). */
+export function teeCentreHeight(): number {
+  return teeClearanceM() + config.scene.ball.radiusM;
+}
+
+/**
+ * Flight time T (PLAN §6.3) for a launch whose apex is `apexM` above the tee:
+ *   v_y = √(2·g·A);  T = (v_y + √(v_y² + 2·g·h_tee)) / g
+ * Shared by the launch solver and the closed-form flight helpers below so the
+ * apex-preview framing can never drift from the simulation.
+ */
+function flightTimeForApex(apexM: number): number {
+  const g = config.physics.gravity;
+  const vy = Math.sqrt(2 * g * apexM);
+  return (vy + Math.sqrt(Math.max(0, vy * vy + 2 * g * teeClearanceM()))) / g;
+}
+
 /**
  * Solves the launch vector for a classified outcome at crosshair position `x`
  * (ring-radius units; only its sign is used, for the top/chunk start-direction
@@ -214,8 +236,7 @@ export function solveLaunch(outcome: Outcome, x: number, rng: Rng): LaunchParams
   // Without the pin the lateral curve landed curved shots ~5% long (M4 report).
   const g = physics.gravity;
   const vy = Math.sqrt(2 * g * apexM);
-  const teeClearance = config.scene.tee.heightM - config.scene.tee.seatDepthM; // launch height − ground contact
-  const flightTime = (vy + Math.sqrt(Math.max(0, vy * vy + 2 * g * teeClearance))) / g;
+  const flightTime = flightTimeForApex(apexM);
   const drift = 0.5 * lateralAccel * flightTime * flightTime; // lateral displacement at touchdown (signed)
   const horizontalSpeed = Math.sqrt(Math.max(0, carryM * carryM - drift * drift)) / flightTime;
   const launchSpeed = Math.sqrt(horizontalSpeed * horizontalSpeed + vy * vy);
@@ -285,8 +306,8 @@ export function createBallSim(): BallSim {
   const radius = config.scene.ball.radiusM;
   /** Ground contact height of the ball centre. */
   const groundY = radius;
-  /** Teed ball centre height (mirrors teedBallCentreY() in view/ball.ts). */
-  const teeY = config.scene.tee.heightM - config.scene.tee.seatDepthM + radius;
+  /** Teed ball centre height = launch height (same helper the closed-form flight preview uses). */
+  const teeY = teeCentreHeight();
   /** Trail sample interval in fixed substeps (8 at the defaults: 120 Hz / 15 Hz). */
   const sampleEverySubsteps = Math.max(1, Math.round(substepHz / Math.max(1e-6, config.anim.trail.sampleHz)));
 
@@ -499,4 +520,62 @@ export function createBallSim(): BallSim {
       }
     },
   };
+}
+
+// ---------------------------------------------------------------------------
+// Closed-form flight helpers (M4.5 interim arc preview; pure, DOM-free)
+// ---------------------------------------------------------------------------
+// The M4.5 arc-preview framing needs the trajectory BEFORE it is simulated, so
+// these evaluate the same constant-acceleration flight the fixed-substep sim
+// integrates (launch from the tee centre, lateral acceleration perpendicular to
+// the start azimuth, gravity down) in closed form. Shared by the future M6
+// drone camera too if it wants an early aim; M4.5's preview is their only user.
+
+/** A point on the closed-form flight path: time since launch + world position, metres. */
+export interface FlightPoint {
+  /** Seconds since launch. */
+  t: number;
+  /** World position, metres (+X right, +Y up, −Z downrange). */
+  x: number;
+  y: number;
+  z: number;
+}
+
+/**
+ * Exact flight duration T (seconds) of a launch plan: when the ball centre returns
+ * to ground + radius. 0 for non-flying (MISS) plans.
+ */
+export function flightDurationSeconds(plan: LaunchParams): number {
+  if (!plan.hasFlight) return 0;
+  const g = config.physics.gravity;
+  return (plan.vy + Math.sqrt(Math.max(0, plan.vy * plan.vy + 2 * g * teeClearanceM()))) / g;
+}
+
+/**
+ * Closed-form ball-centre position at time `t` after launch (seconds). Writes into
+ * `out` and returns it (allocation-free). For a non-flying plan it stays on the tee.
+ */
+export function flightPositionAt(plan: LaunchParams, t: number, out: FlightPoint): FlightPoint {
+  const g = config.physics.gravity;
+  const dirRad = plan.startDirDeg * DEG_TO_RAD;
+  const ax = plan.lateralAccel * Math.cos(dirRad);
+  const az = plan.lateralAccel * Math.sin(dirRad);
+  out.t = t;
+  out.x = plan.vx * t + 0.5 * ax * t * t;
+  out.y = teeCentreHeight() + plan.vy * t - 0.5 * g * t * t;
+  out.z = plan.vz * t + 0.5 * az * t * t;
+  return out;
+}
+
+/** Exact apex point of the flight (t = v_y / g; the vertical peak), written into `out` (new object when omitted). */
+export function flightApexPoint(plan: LaunchParams, out?: FlightPoint): FlightPoint {
+  const point = out ?? { t: 0, x: 0, y: 0, z: 0 };
+  if (!plan.hasFlight) return flightPositionAt(plan, 0, point);
+  return flightPositionAt(plan, plan.vy / config.physics.gravity, point);
+}
+
+/** Exact landing point (t = flightDurationSeconds; ball centre at ground + radius), written into `out` (new object when omitted). */
+export function flightLandingPoint(plan: LaunchParams, out?: FlightPoint): FlightPoint {
+  const point = out ?? { t: 0, x: 0, y: 0, z: 0 };
+  return flightPositionAt(plan, flightDurationSeconds(plan), point);
 }
