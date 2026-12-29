@@ -149,7 +149,7 @@ v_h = √(max(0, C² − (½·a·T²)²)) / T           // horizontal speed pinn
 
 - **Start direction** = bulge offset (degrees, from the table) rotated about Y.
 - **In-flight curve** = constant lateral acceleration `a = curveAccelPerRadius · severity` (sign from the table), capped.
-- **Noise:** non-perfect shots get ±`mistakeNoisePct` (2%) on carry/apex so repeats aren't identical; PERFECT is deterministic.
+- **Noise:** non-perfect shots get ±`mistakeNoisePct` (2%) on carry/apex so repeats aren't identical; PERFECT keeps deterministic carry/apex. **Angle scatter (user decision, post-M7):** every flying shot **outside the true centre** (`zones.trueCentrePct`, ~1% of ring radius) draws a seeded random start-direction offset — uniform in ±`physics.angleScatterMaxDeg` (3.0°), scaled linearly by distance from centre (zero at the true centre, max at the rim). Only the very middle of the sweet spot goes dead straight; good shots wander naturally (~±1° at the good-ring edge ≈ ±2.6 m at 150 m); mishit start directions get human scatter on top of their table values. Dead-centre shots draw nothing (fully deterministic); MISS never flies.
 - *Known simplification:* a vacuum parabola at 160 m / 30 m launches at ~37° (real 7-irons launch ~16° but ride spin-lift). It reads fine as a cartoon arc; if playtesting says "too loopy", add light drag+lift and keep the config numbers as fit targets.
 - *Calibration:* tour 7-iron ≈ 161 m carry / ~30 m apex — our defaults sit just under "tour perfect".
 
@@ -295,6 +295,10 @@ After `follow.delaySeconds`, damped chase (configurable stiffness/offset/FOV); a
 Full loop (RESULT → fly-back → READY, any-key skip — the skip shortens the RESULT hold; the fly-back itself still plays for flying shots), label/counter animations, mobile portrait + landscape layout with safe areas, pause on blur, perf pass (pixel-ratio cap, draw-call audit, allocation-free hot loop), README quick start + controls, config documentation.
 **MISS skips the stationary FLY-BACK** (Phase 1 ruling, post-M6): a whiff never left the tee — on skip or expiry it goes straight from RESULT to READY, no empty 1.5 s wait.
 **Run & test:** complete loop on the target laptop **and** a phone; sustained 60fps; `npm run build` produces a working `dist/`.
+
+### M7.5 — Angle scatter (small patch, Phase 2; spec in §6.3)
+**Goal:** good shots don't all go dead straight. Seeded random start-direction scatter: zero at the true centre (`zones.trueCentrePct` ~1% of ring radius), linear to ±`physics.angleScatterMaxDeg` (3.0°) at the rim; one extra RNG draw ([10]) for every flying shot outside the true centre; dead-centre = fully deterministic; carry/apex noise rules unchanged. The perfect fixture `(0,0)` stays scatter-free, so the existing fixture sweep must stay green under the zero-scatter test RNG.
+**Run & test:** same seed twice → identical lines; two seeds → visibly different lines; `?arc=1` shows the spread.
 
 ### Backlog (post-M7, in rough priority order)
 
