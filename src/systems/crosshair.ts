@@ -26,6 +26,16 @@ import { config } from '../config';
  * one 50 ms hitch, because frame time only decides HOW MANY substeps run per
  * frame, never how long a substep is or when the swing ends. Drift is evaluated
  * at t = substeps · h, so it is frame-rate independent too.
+ *
+ * --- Hidden P early shot (open item #7, decided; PLAN §4) --------------------
+ * `requestEarlyFinish()` arms an early finish. It is processed at the next
+ * COMPLETED fixed substep: the first substep that finishes inside `step()`
+ * after the request sets `expiryTick = substeps` and stops the clock, so the
+ * outcome position is always a substep-grid state (never mid-substep) and the
+ * timer bar / remaining time read zero from that tick on. If no substep
+ * completes in the frame that sees the request (accumulator < h), the request
+ * stays pending until one does. A swing restart (blur/refocus, open item #14)
+ * clears a pending request: the restarted swing runs its full timer again.
  */
 
 export interface CrosshairState {
@@ -74,6 +84,14 @@ export interface CrosshairState {
    * substeps only; never runs past `expiryTick`. Allocation-free.
    */
   step(inputX: number, inputY: number, dt: number): void;
+  /**
+   * Hidden P early shot (open item #7, decided): ends the swing at the NEXT
+   * COMPLETED fixed substep — `step()` sets `expiryTick = substeps` right after the
+   * first substep that finishes after this call, so the sampled position is the
+   * exact substep-grid state and `expired` / `remainingSeconds` / `timerFraction`
+   * behave exactly as if the timer had run out at that tick. No-op once expired.
+   */
+  requestEarlyFinish(): void;
 }
 
 const DEG_TO_RAD = Math.PI / 180;
@@ -114,6 +132,8 @@ export function createCrosshair(): CrosshairState {
   let accumulator = 0;
   let substeps = 0;
   let expiryTick = Number.POSITIVE_INFINITY;
+  /** Hidden P early shot: a finish request waiting for the next completed fixed substep. */
+  let earlyFinishRequested = false;
 
   // Spawn data for the current swing (reused by restart()).
   let spawnX = 0;
@@ -127,6 +147,7 @@ export function createCrosshair(): CrosshairState {
     vy = 0;
     accumulator = 0;
     substeps = 0;
+    earlyFinishRequested = false; // a restarted swing (blur/refocus) runs its full timer again
   };
 
   return {
@@ -192,6 +213,11 @@ export function createCrosshair(): CrosshairState {
       vy = 0;
     },
 
+    requestEarlyFinish: (): void => {
+      if (substeps >= expiryTick) return; // already over: position is frozen
+      earlyFinishRequested = true;
+    },
+
     step: (inputX: number, inputY: number, dt: number): void => {
       if (substeps >= expiryTick) return; // swing over: position frozen at the expiry tick
       accumulator += dt;
@@ -238,6 +264,16 @@ export function createCrosshair(): CrosshairState {
         }
 
         substeps += 1;
+
+        // Hidden P early shot: end the swing on the first COMPLETED substep after
+        // the request (never mid-substep). expiryTick becomes this tick, so the
+        // outcome position is the substep-grid state and everything downstream
+        // (expired, remainingSeconds, timerFraction) behaves as a timer expiry here.
+        if (earlyFinishRequested) {
+          expiryTick = substeps;
+          earlyFinishRequested = false;
+          break;
+        }
       }
       // Any frame time left once `substeps === expiryTick` is discarded on the
       // next call's early return — the outcome is the state after `expiryTick`.

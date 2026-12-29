@@ -20,10 +20,24 @@ import type { GameContext, GameState, GestureKind } from './game-state';
  * `anim.resultHoldSeconds` hold in states/result.ts. Any-input skip is M7.
  *
  * --- R abort ---------------------------------------------------------------
- * A fresh R keydown at ANY point in SWING aborts straight back to READY. Every
- * other gesture is ignored once the swing has started. main.ts filters
- * auto-repeat, so holding R aborts once and does not roll into a new swing from
- * READY; and the R keydown that aborts never also counts as a READY start.
+ * A fresh R keydown at ANY point in SWING aborts straight back to READY. main.ts
+ * filters auto-repeat, so holding R aborts once and does not roll into a new
+ * swing from READY; and the R keydown that aborts never also counts as a READY
+ * start.
+ *
+ * --- Hidden P early shot (open item #7, decided; PLAN §4) --------------------
+ * A fresh P keydown (KeyP, hardcoded like R) during the timer takes the shot
+ * immediately at the current crosshair position: `crosshair.requestEarlyFinish()`
+ * ends the swing on the NEXT COMPLETED fixed substep (substep-grid sampling, never
+ * mid-substep — see systems/crosshair.ts) and the very same `finishSwing()` path
+ * as timer expiry runs: sample → classify → label → FLIGHT (or straight to RESULT
+ * for MISS) → ROLL → RESULT. P is desktop-only (no mobile/touch equivalent) and,
+ * like R, is NEVER shown in any UI — no prompt, hint, tooltip, aria label or
+ * debug readout mentions it; it is documented in source comments and PLAN only.
+ * Because READY treats every fresh key as "start" (open item #12), P in READY is
+ * just an any-key start, so P, P is a quick full shot. Every OTHER gesture once
+ * the swing has started is ignored (only R aborts; P is handled here, and P is
+ * ignored in FLIGHT / ROLL / RESULT).
  *
  * --- Blur / hide (open item #14) -------------------------------------------
  * main.ts pauses updates while the tab is hidden or the window is blurred and
@@ -125,6 +139,15 @@ export function createSwingState(ctx: GameContext, next: SwingNext): SwingState 
 
     onGesture(kind: GestureKind, code: string): GameState | null {
       if (kind === 'key' && code === 'KeyR') return next.ready(); // abort → READY
+      if (kind === 'key' && code === 'KeyP') {
+        // Hidden P early shot (open item #7, decided; PLAN §4): arm a finish at the next
+        // completed fixed substep. Stay in SWING; update()'s crosshair.step() flips
+        // `expired` on that substep and the common finishSwing() path runs next frame.
+        // Desktop-only, never shown in any UI, documented here + PLAN only. Auto-repeat
+        // is filtered in main.ts.
+        ctx.crosshair.requestEarlyFinish();
+        return null;
+      }
       return null; // every other gesture is ignored once the swing has started
     },
 
