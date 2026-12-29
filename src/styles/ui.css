@@ -242,11 +242,15 @@
 }
 
 /* --- Shot label: big colour-coded word --------------------------------------
-   M4: the M3 "carry N% · apex N%" sub-line is gone (the real counters replace
-   it). The label pops at timer expiry and persists through FLIGHT / ROLL /
-   RESULT (class-driven, independent of data-state); hidden at READY / next
-   swing start. Painted white by default — the inline colour from
-   config.ui.labelColors is applied by ui.ts. */
+   The M3 sub-line is gone (the M4 counters replace it). M5: the label pops at
+   the CONTACT instant (states/impact.ts), not at timer expiry. Its pop duration
+   is anim.labelPopMs via --label-pop-ms (set by systems/ui.ts): the keyframe
+   animation starts on the contact frame at full opacity and 55% scale (so the
+   word is already on screen at contact), springs to 114% by 55% of the
+   duration, then settles at 100% — a springy cartoon pop. It persists through
+   FLIGHT / ROLL / RESULT (class-driven, independent of data-state) and is
+   hidden at READY / next swing start with a quick fade (the base transition,
+   which only applies while is-visible is off — animations override it). */
 
 .shot-label {
   position: absolute;
@@ -259,15 +263,34 @@
   max-width: 94vw;
   text-align: center;
   opacity: 0;
-  transform: translate(-50%, 6px) scale(0.92);
+  transform: translate(-50%, 8px) scale(0.55);
+  /* Hiding (is-visible removed): quick fade so the next swing starts clean. */
   transition:
-    opacity 130ms ease-out,
-    transform 180ms cubic-bezier(0.2, 1.4, 0.4, 1);
+    opacity 110ms ease-in,
+    transform 140ms ease-in;
 }
 
 .shot-label.is-visible {
   opacity: 1;
   transform: translate(-50%, 0) scale(1);
+  animation: shot-label-pop var(--label-pop-ms, 250ms) both;
+}
+
+@keyframes shot-label-pop {
+  0% {
+    opacity: 1;
+    transform: translate(-50%, 4px) scale(0.55);
+    animation-timing-function: cubic-bezier(0.2, 0.8, 0.3, 1);
+  }
+  55% {
+    opacity: 1;
+    transform: translate(-50%, 0) scale(1.14);
+    animation-timing-function: cubic-bezier(0.4, 0, 0.4, 1);
+  }
+  100% {
+    opacity: 1;
+    transform: translate(-50%, 0) scale(1);
+  }
 }
 
 /* Narrow screens + debug HUD: the HUD spans most of the width, so drop the label below it. */

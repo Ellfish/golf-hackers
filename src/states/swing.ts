@@ -3,16 +3,19 @@ import { classifyOutcome } from '../systems/impact-model';
 import type { GameContext, GameState, GestureKind } from './game-state';
 
 /**
- * SWING state (M3 minigame, M4 hands off to the flight) — PLAN.md §4–§5.
+ * SWING state (M3 minigame, M4 hands off to the flight, M5 to IMPACT) — PLAN.md §4–§5.
  *
  * The crosshair spawns at a random point in the start annulus, drifts under
- * layered-sine noise and is herded by input for `swing.timerSeconds`; there is
- * no early lock-in (open item #7) — the timer always runs out. On expiry the
- * crosshair position is classified (systems/impact-model.ts), the colour-coded
- * shot label pops and the aim rig (rings + impact marker) hides. Then:
- *   - any flying outcome → FLIGHT (M4: launch solver → ball flight → trail);
- *   - MISS (whiff)       → RESULT directly: no flight at all, the ball stays on
- *     the tee, counters read 0 (open item #15; the whiff animation is M5).
+ * layered-sine noise and is herded by input for `swing.timerSeconds`. On expiry
+ * the crosshair position is classified (systems/impact-model.ts) and the state
+ * hands off to IMPACT (states/impact.ts, M5):
+ *   - the impact marker hides at expiry — the club replaces it as the actor
+ *     (M5); the target rings STAY visible through IMPACT so they can flash the
+ *     outcome colour at contact;
+ *   - the shot label is NOT shown here any more: it pops at the contact instant
+ *     inside IMPACT (`anim.clubSwingMs` later);
+ *   - IMPACT then goes to FLIGHT (ball launches at contact) or, for MISS
+ *     (whiff), straight to RESULT with no launch (open item #15).
  * The label persists through FLIGHT / ROLL / RESULT (hidden again at READY).
  *
  * M3's in-state outcome hold (`anim.outcomeHoldSeconds`) is gone: the hold is
@@ -30,14 +33,14 @@ import type { GameContext, GameState, GestureKind } from './game-state';
  * immediately at the current crosshair position: `crosshair.requestEarlyFinish()`
  * ends the swing on the NEXT COMPLETED fixed substep (substep-grid sampling, never
  * mid-substep — see systems/crosshair.ts) and the very same `finishSwing()` path
- * as timer expiry runs: sample → classify → label → FLIGHT (or straight to RESULT
- * for MISS) → ROLL → RESULT. P is desktop-only (no mobile/touch equivalent) and,
- * like R, is NEVER shown in any UI — no prompt, hint, tooltip, aria label or
+ * as timer expiry runs: sample → classify → IMPACT → FLIGHT (or straight to
+ * RESULT for MISS) → ROLL → RESULT. P is desktop-only (no mobile/touch equivalent)
+ * and, like R, is NEVER shown in any UI — no prompt, hint, tooltip, aria label or
  * debug readout mentions it; it is documented in source comments and PLAN only.
  * Because READY treats every fresh key as "start" (open item #12), P in READY is
  * just an any-key start, so P, P is a quick full shot. Every OTHER gesture once
  * the swing has started is ignored (only R aborts; P is handled here, and P is
- * ignored in FLIGHT / ROLL / RESULT).
+ * ignored in IMPACT / FLIGHT / ROLL / RESULT).
  *
  * --- Blur / hide (open item #14) -------------------------------------------
  * main.ts pauses updates while the tab is hidden or the window is blurred and
@@ -50,8 +53,7 @@ export interface SwingState extends GameState {
 
 export interface SwingNext {
   ready(): GameState;
-  flight(): GameState;
-  result(): GameState;
+  impact(): GameState;
 }
 
 /** Drift phases drawn per swing: 3 layers × 2 axes (must match systems/crosshair.ts). */
@@ -82,7 +84,7 @@ export function createSwingState(ctx: GameContext, next: SwingNext): SwingState 
     ctx.crosshair.startSwing(ctx.startX, ctx.startY, phases);
   };
 
-  /** Timer expiry: sample, classify, show the label, hide the aim rig, hand off. */
+  /** Timer expiry: sample, classify, hide the marker, hand off to IMPACT. */
   const finishSwing = (): GameState => {
     // Timeout sampling (open item #10): crosshair.step() only runs whole fixed
     // substeps and stops dead on the last substep at/before timer expiry, so
@@ -96,14 +98,16 @@ export function createSwingState(ctx: GameContext, next: SwingNext): SwingState 
     ctx.outcome = outcome;
 
     ctx.ui.setSteering(0, 0);
-    // The label pops here and stays through FLIGHT / ROLL / RESULT (hidden at READY).
-    ctx.ui.showOutcome(outcome.label, config.ui.labelColors[outcome.label]);
-    // Timer bar + rings + impact marker all disappear the moment the timer dies
-    // (they stay hidden through FLIGHT / ROLL / RESULT and the rings re-appear at READY).
-    ctx.setAimRigVisible(false);
+    // M5: the timer bar disappears with SWING; the impact marker hides at expiry
+    // (the club replaces it as the actor) while the target rings STAY up for the
+    // impact flash. The shot label is not shown here — it pops at the contact
+    // instant inside IMPACT (states/impact.ts), anim.clubSwingMs later.
+    ctx.setMarkerVisible(false);
 
-    // Open item #15: MISS is a whiff — no flight, ball stays on the tee, counters 0.
-    return outcome.region === 'miss' ? next.result() : next.flight();
+    // M5: every outcome — MISS (whiff) included — goes through IMPACT: the club
+    // sweep runs, contact flashes (struck) or passes over the ball (whiff), and
+    // only then does the state hand off to FLIGHT (launch at contact) or RESULT.
+    return next.impact();
   };
 
   return {

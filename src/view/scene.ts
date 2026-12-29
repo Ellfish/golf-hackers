@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { config } from '../config';
 import type { TrailBuffer } from '../systems/trail';
 import { createBall, type BallView } from './ball';
+import { createClubView } from './club';
 import { createGround } from './ground';
 import { createMarkerView, type MarkerView } from './marker';
 import { createRings, type RingsView } from './rings';
@@ -18,6 +19,20 @@ import { createTrailView, type TrailView } from './trail';
  * is called at the end of ROLL. M4.5 replaces the four-arm reticle with the
  * round glowing impact marker (view/marker.ts, which also advances its breathing
  * pulse here) and stops drawing the sweet-spot ring (view/rings.ts).
+ *
+ * M5 adds the IMPACT presentation (PLAN §4 / §8 / §10):
+ *   - the club (view/club.ts) lives in world space at the scene root; the
+ *     balance of its sweep/follow-through/fade is advanced by the STATES through
+ *     `advanceClubSwing(dt)` (IMPACT → FLIGHT / ROLL / RESULT), not by the render
+ *     loop, so the face centre lands on the marker's final position on the exact
+ *     frame the IMPACT state calls contact;
+ *   - the target rings stay visible through IMPACT (only the marker hides at
+ *     expiry — the club replaces it as the actor);
+ *   - at contact the rings flash `ui.labelColors[label]` at strength 1 through
+ *     the existing RingsView.setFlash hook, decaying linearly over
+ *     `anim.impactFlashMs`; while/after the flash decays, `advanceClubSwing`
+ *     drives the decay and hides the aim rig once the flash reaches 0. A whiff
+ *     never flashes — IMPACT simply hides the aim rig at contact.
  */
 
 export interface Stage {
@@ -56,6 +71,23 @@ export interface Stage {
   freezeTrail(): void;
   /** Empties the trail and restores full ribbon opacity (launch / READY). */
   clearTrail(): void;
+  /**
+   * M5: starts the club sweep at t = 0 toward the marker's final position
+   * (`x`, `y` in ring-radius units). Captures the aiming rig's current
+   * camera-parallel frame as the target plane, so at contact the face centre
+   * sits exactly on the marker's world point.
+   */
+  startClubSwing(x: number, y: number): void;
+  /**
+   * M5: advances the club sweep/follow-through/fade and the ring-flash decay
+   * by `dt` seconds (no-op when both are idle; allocation-free). Called by the
+   * IMPACT / FLIGHT / ROLL / RESULT states.
+   */
+  advanceClubSwing(dt: number): void;
+  /** M5: flashes the target rings in `color` at strength 1 at contact (decays over `anim.impactFlashMs`, then the aim rig hides). */
+  flashRings(color: string): void;
+  /** M5: hides the club and clears any ring flash (READY / R abort). */
+  resetImpactFx(): void;
 }
 
 /** Void / fog colour — pure black, matching the M0 clear colour (PLAN.md §3). */
@@ -130,6 +162,16 @@ export function createStage(trailBuffer: TrailBuffer): Stage {
   aimRig.add(rings.mesh, marker.mesh);
   scene.add(aimRig);
 
+  // Club (M5): world-space strike actor, hidden until IMPACT starts the sweep.
+  const club = createClubView(gradientMap);
+  scene.add(club.root);
+
+  // Ring impact flash (M5): strength 1 at contact, linear decay over anim.impactFlashMs, then the aim rig hides.
+  const flashSeconds = Math.max(0, config.anim.impactFlashMs) / 1000;
+  const flashColor = new THREE.Color(0xffffff);
+  let flashActive = false;
+  let flashRemaining = 0;
+
   // Trail fade state: full opacity until the ball stops, then linear fade-out.
   const fadeSeconds = Math.max(0, config.anim.trail.fadeSeconds);
   let trailFade = 1;
@@ -191,6 +233,47 @@ export function createStage(trailBuffer: TrailBuffer): Stage {
     clearTrail: (): void => {
       trailFade = 1;
       trailFading = false;
+    },
+
+    startClubSwing: (x: number, y: number): void => {
+      // aimRig.quaternion is the tee-framing camera quaternion (the camera never moves during IMPACT).
+      club.startSweep(aimRig.position, aimRig.quaternion, x, y);
+    },
+
+    advanceClubSwing: (dt: number): void => {
+      club.advance(dt);
+      if (!flashActive) return;
+      flashRemaining -= dt;
+      if (flashRemaining <= 0) {
+        flashActive = false;
+        flashRemaining = 0;
+        rings.setFlash(flashColor, 0);
+        aimRig.visible = false; // rings leave once the impact flash has decayed
+      } else {
+        rings.setFlash(flashColor, flashRemaining / flashSeconds);
+      }
+    },
+
+    flashRings: (color: string): void => {
+      flashColor.set(color);
+      if (flashSeconds <= 0) {
+        // Zero-duration flash: nothing to show — clear and hide the rings at once.
+        flashActive = false;
+        flashRemaining = 0;
+        rings.setFlash(flashColor, 0);
+        aimRig.visible = false;
+        return;
+      }
+      flashActive = true;
+      flashRemaining = flashSeconds;
+      rings.setFlash(flashColor, 1);
+    },
+
+    resetImpactFx: (): void => {
+      club.reset();
+      flashActive = false;
+      flashRemaining = 0;
+      rings.setFlash(flashColor, 0);
     },
   };
 }

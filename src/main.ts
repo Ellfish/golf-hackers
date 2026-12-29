@@ -11,6 +11,7 @@ import { createBallSim } from './systems/ballistics';
 import { createTrailBuffer } from './systems/trail';
 import { createReadyState } from './states/ready';
 import { createSwingState } from './states/swing';
+import { createImpactState } from './states/impact';
 import { createFlightState } from './states/flight';
 import { createRollState } from './states/roll';
 import { createResultState } from './states/result';
@@ -49,6 +50,19 @@ import './styles/debug.css';
  *       four-arm reticle is replaced by the round glowing impact marker
  *       (view/marker.ts, no tilt — setAim takes x/y only) and the sweet-spot
  *       ring is no longer drawn (view/rings.ts).
+ *   M5: club & impact animation — READY → SWING → IMPACT → FLIGHT → ROLL →
+ *       RESULT → READY (MISS: IMPACT → RESULT). states/impact.ts runs the
+ *       `anim.clubSwingMs` sweep-in after expiry; view/club.ts is the chunky
+ *       toon club (face centre at the root origin, hosel + fading shaft stub on
+ *       the lower-left) that enters from below the tee framing and lands its
+ *       face centre exactly on the marker's final position at contact. At
+ *       contact: the target rings flash `ui.labelColors[label]` (setFlash hook,
+ *       decaying over `anim.impactFlashMs`), the shot label pops (`anim.labelPopMs`),
+ *       and FLIGHT.enter launches the ball (DIST starts counting at contact;
+ *       the arc-preview camera ease still starts at FLIGHT enter — IMPACT stays
+ *       on the tee framing). The club's follow-through + fade continue into
+ *       early FLIGHT / RESULT via advanceClubSwing. MISS passes the club over
+ *       the ball with no flash and no launch. R aborts IMPACT to a clean READY.
  */
 
 // Render-loop constants — NOT gameplay tunables (those live in config.ts).
@@ -169,10 +183,11 @@ function boot(): void {
   /** Reused every frame so the hot path never allocates. */
   const steer = { x: 0, y: 0 };
 
-  // --- State machine (M4: READY → SWING → FLIGHT → ROLL → RESULT → READY) ----
+  // --- State machine (M5: READY → SWING → IMPACT → FLIGHT → ROLL → RESULT → READY) ---
   // Forward references are resolved lazily through thunks (assigned once at boot).
   let ready!: GameState;
   let swing!: GameState;
+  let impact!: GameState;
   let flight!: GameState;
   let roll!: GameState;
   let result!: GameState;
@@ -192,6 +207,19 @@ function boot(): void {
     },
     setMarkerVisible: (visible: boolean): void => {
       stage.setMarkerVisible(visible);
+    },
+    // M5 impact presentation: club sweep + follow-through/fade, ring flash, clean reset (READY).
+    startClubSwing: (x: number, y: number): void => {
+      stage.startClubSwing(x, y);
+    },
+    advanceClubSwing: (dt: number): void => {
+      stage.advanceClubSwing(dt);
+    },
+    flashRings: (color: string): void => {
+      stage.flashRings(color);
+    },
+    resetImpactFx: (): void => {
+      stage.resetImpactFx();
     },
     resetBall: (): void => {
       stage.resetBall();
@@ -219,7 +247,8 @@ function boot(): void {
   };
 
   ready = createReadyState(ctx, () => swing);
-  swing = createSwingState(ctx, { ready: () => ready, flight: () => flight, result: () => result });
+  swing = createSwingState(ctx, { ready: () => ready, impact: () => impact });
+  impact = createImpactState(ctx, { flight: () => flight, result: () => result, ready: () => ready });
   flight = createFlightState(ctx, { roll: () => roll, ready: () => ready });
   roll = createRollState(ctx, { result: () => result, ready: () => ready });
   result = createResultState(ctx, { ready: () => ready });
@@ -343,8 +372,8 @@ function boot(): void {
 
     const dt = frameSeconds > MAX_DELTA_SECONDS ? MAX_DELTA_SECONDS : frameSeconds;
 
-    // 1. State logic (may transition: SWING expiry → FLIGHT/RESULT, landing →
-    //    ROLL, stop → RESULT, hold elapsed → READY).
+    // 1. State logic (may transition: SWING expiry → IMPACT → FLIGHT/RESULT at
+    //    contact, landing → ROLL, stop → RESULT, hold elapsed → READY).
     transition(current.update(dt));
 
     // 2. Sync the 3D aiming rig from the crosshair logic state (M4.5: round impact
@@ -390,7 +419,7 @@ function boot(): void {
         debugReadout.radius.textContent = `${(crosshair.radius * 100).toFixed(1)}%`;
         debugReadout.start.textContent = `${formatSigned(ctx.startX)}, ${formatSigned(ctx.startY)}`;
 
-        // Current phase: READY / SWING / FLIGHT / ROLL / RESULT.
+        // Current phase: READY / SWING / IMPACT / FLIGHT / ROLL / RESULT.
         debugReadout.phase.textContent = current.name;
         debugReadout.timer.textContent = current === swing ? `${crosshair.remainingSeconds.toFixed(2)}s` : '--';
 

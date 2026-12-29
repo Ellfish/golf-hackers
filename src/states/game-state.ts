@@ -10,14 +10,19 @@ import type { TrailBuffer } from '../systems/trail';
  * Minimal finite-state machine plumbing (M3, extended in M4; PLAN.md §4).
  *
  * M4 flow: READY → SWING → FLIGHT → ROLL → RESULT → READY, with two shortcuts:
- *   - MISS (whiff): SWING → RESULT directly — no flight at all (ball stays on the
- *     tee, counters read 0, label MISS, result hold, reset);
- *   - R (hidden): aborts SWING / FLIGHT / ROLL / RESULT straight to READY.
- * IMPACT (club sweep, M5) and FLY-BACK (drone camera, M6) stay scaffolding stubs;
- * RESULT hands straight back to READY (instant ball re-tee + counter/label reset;
- * M4.5 interim: the FLIGHT arc-preview re-aim is cut back to the tee framing in
- * READY). RESULT is auto-expire only in M4 — the any-input skip + its
- * double-trigger guard are M7.
+ *   - MISS (whiff): no flight at all (ball stays on the tee, counters read 0,
+ *     label MISS, result hold, reset);
+ *   - R (hidden): aborts SWING / IMPACT / FLIGHT / ROLL / RESULT straight to READY.
+ * M5 inserts IMPACT between SWING and FLIGHT / RESULT:
+ *   READY → SWING → IMPACT → FLIGHT → ROLL → RESULT → READY,
+ *                  └─ (MISS) ───────────→ RESULT → READY.
+ * IMPACT lasts `anim.clubSwingMs` (the club sweep-in); the ball launches at the
+ * contact instant (the IMPACT → FLIGHT handoff, where FLIGHT.enter solves and
+ * launches); MISS (whiff) hands off to RESULT at the same instant with no launch.
+ * FLY-BACK (drone camera, M6) stays a stub; RESULT hands straight back to READY
+ * (instant ball re-tee + counter/label/impact-fx reset; M4.5 interim: the FLIGHT
+ * arc-preview re-aim is cut back to the tee framing in READY). RESULT is
+ * auto-expire only in M4/M5 — the any-input skip + its double-trigger guard are M7.
  *
  * Transitions are returned by `update` (time-driven) and `onGesture`
  * (event-driven); `null` means "stay". main.ts applies the transition and routes
@@ -28,7 +33,7 @@ import type { TrailBuffer } from '../systems/trail';
 export type GestureKind = 'key' | 'pointer';
 
 /** State names (debug overlay + FSM identity). */
-export type GameStateName = 'READY' | 'SWING' | 'FLIGHT' | 'ROLL' | 'RESULT';
+export type GameStateName = 'READY' | 'SWING' | 'IMPACT' | 'FLIGHT' | 'ROLL' | 'RESULT';
 
 /** Shared services + per-swing scratch passed to every state (created once in main.ts). */
 export interface GameContext {
@@ -47,10 +52,31 @@ export interface GameContext {
   readonly trail: TrailBuffer;
   /** Launch plan of the current/last flying shot (null in READY / SWING / MISS). */
   shot: LaunchParams | null;
-  /** Hides/reveals the whole aim rig (target rings + halo + impact marker). Hidden from expiry through RESULT; visible in READY / SWING. */
+  /** Hides/reveals the whole aim rig (target rings + halo + impact marker). Hidden after the contact flash through FLIGHT / ROLL / RESULT; visible in READY / SWING / IMPACT. */
   setAimRigVisible(visible: boolean): void;
-  /** Hides/reveals only the impact marker (M4.5: the round glowing orb; hidden in READY, shown while SWING). */
+  /** Hides/reveals only the impact marker (M4.5: the round glowing orb; hidden in READY, shown while SWING, hidden at expiry — M5: the club replaces it as the actor). */
   setMarkerVisible(visible: boolean): void;
+  /**
+   * M5: starts the club sweep at t = 0 toward the marker's final position
+   * (`x`, `y` in ring-radius units, as sampled by the crosshair at expiry).
+   * Called once on IMPACT enter.
+   */
+  startClubSwing(x: number, y: number): void;
+  /**
+   * M5: advances the club sweep / follow-through / fade and the ring-flash decay
+   * by `dt` seconds (no-op once idle; allocation-free). IMPACT calls it with the
+   * sweep time up to contact; FLIGHT / ROLL / RESULT keep calling it for the
+   * follow-through + fade so the club never lingers in the arc framing.
+   */
+  advanceClubSwing(dt: number): void;
+  /**
+   * M5: flashes the target rings in `color` (the outcome's `ui.labelColors`
+   * entry) at strength 1 at the contact instant; decays over `anim.impactFlashMs`
+   * as `advanceClubSwing` runs, then the aim rig hides. Never called for MISS.
+   */
+  flashRings(color: string): void;
+  /** M5: hides the club and clears any ring flash (READY / R abort). */
+  resetImpactFx(): void;
   /** Re-tees the ball + blob shadow at the origin (READY). */
   resetBall(): void;
   /** Spins the ball for rolling ground velocity (vx, vz) over `dt` seconds (ROLL). */

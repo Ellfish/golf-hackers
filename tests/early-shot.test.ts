@@ -5,6 +5,7 @@ import { createCrosshair } from '../src/systems/crosshair.ts';
 import { createRng } from '../src/systems/rng.ts';
 import { classifyOutcome, resolveZoneFixture } from '../src/systems/impact-model.ts';
 import { createSwingState } from '../src/states/swing.ts';
+import { createImpactState } from '../src/states/impact.ts';
 import { createReadyState } from '../src/states/ready.ts';
 import { createFlightState } from '../src/states/flight.ts';
 import { createRollState } from '../src/states/roll.ts';
@@ -15,6 +16,12 @@ import type { GameContext, GameState, GameStateName } from '../src/states/game-s
  * Hidden P early shot (open item #7, decided; PLAN §4): a fresh KeyP during the
  * SWING timer finishes the swing at the current crosshair position on the next
  * COMPLETED fixed substep, through the same finish path as timer expiry.
+ *
+ * M5: SWING expiry (timer or P) now hands off to IMPACT (the club sweep), not
+ * straight to FLIGHT / RESULT: the label is NOT shown at expiry any more (it
+ * pops at contact inside IMPACT), the marker hides at expiry while the target
+ * rings stay up for the impact flash. The IMPACT state itself is covered in
+ * tests/impact.test.ts.
  *
  * The swing state machine is driven headlessly with a minimal fake GameContext
  * (real systems/crosshair.ts + seeded systems/rng.ts, recording UI stubs), so the
@@ -38,6 +45,7 @@ interface Harness {
   crosshair: ReturnType<typeof createCrosshair>;
   ctx: GameContext;
   log: UiLog;
+  impact: GameState;
   flight: GameState;
   result: GameState;
   ready: GameState;
@@ -61,6 +69,7 @@ function fakeState(name: GameStateName): GameState {
 function makeHarness(seed = SEED): Harness {
   const crosshair = createCrosshair();
   const log: UiLog = { states: [], labels: [], aimRig: [], marker: [] };
+  const impact = fakeState('IMPACT');
   const flight = fakeState('FLIGHT');
   const result = fakeState('RESULT');
   const ready = fakeState('READY');
@@ -100,9 +109,9 @@ function makeHarness(seed = SEED): Harness {
       log.marker.push(visible);
     },
   } as unknown as GameContext;
-  const state = createSwingState(ctx, { ready: () => ready, flight: () => flight, result: () => result });
+  const state = createSwingState(ctx, { ready: () => ready, impact: () => impact });
   state.enter();
-  return { state, crosshair, ctx, log, flight, result, ready };
+  return { state, crosshair, ctx, log, impact, flight, result, ready };
 }
 
 /** A reference harness stepped `ticks` fixed substeps at exactly h per frame, never pressing P. */
@@ -130,7 +139,7 @@ test('P during the timer finishes on the next completed fixed substep with the s
 
   // The next frame carries TWO substeps of frame time: the shot must be taken after the FIRST one.
   const next = a.state.update(2 * H);
-  assert.equal(next, a.flight, 'P hands off to FLIGHT through the same finish path as expiry');
+  assert.equal(next, a.impact, 'M5: P hands off to IMPACT through the same finish path as expiry');
   assert.equal(a.crosshair.substeps, P_TICK + 1, 'sampled on the next completed fixed substep');
   assert.equal(a.crosshair.expiryTick, P_TICK + 1, 'the swing ends at that tick');
   assert.equal(a.crosshair.expired, true);
@@ -147,13 +156,16 @@ test('P during the timer finishes on the next completed fixed substep with the s
   assert.ok(Math.hypot(a.crosshair.x - atRequestTick.x, a.crosshair.y - atRequestTick.y) > 1e-9, 'not the request-tick position');
   assert.ok(Math.hypot(a.crosshair.x - atSecondSubstep.x, a.crosshair.y - atSecondSubstep.y) > 1e-9, 'the rest of the frame was discarded');
 
-  // Same finish path as an expired shot: classification from the sampled position, label + colour, loop hidden.
+  // Same finish path as an expired shot: classification from the sampled position.
+  // M5: no label at expiry (it pops at contact inside IMPACT), the marker hides
+  // (the club replaces it as the actor) and the target rings stay up for the flash.
   const outcome = classifyOutcome(a.crosshair.x, a.crosshair.y);
   assert.equal(a.ctx.outcome?.region, outcome.region);
   assert.equal(a.ctx.outcome?.label, outcome.label);
-  assert.equal(a.log.labels.length, 1);
-  assert.deepEqual(a.log.labels[0], { label: outcome.label, color: config.ui.labelColors[outcome.label] });
-  assert.equal(a.log.aimRig[a.log.aimRig.length - 1], false, 'aim rig hidden at expiry, like a timer finish');
+  assert.equal(a.log.labels.length, 0, 'M5: the label pops at contact inside IMPACT, not at SWING expiry');
+  assert.equal(a.log.marker[a.log.marker.length - 1], false, 'marker hides at expiry');
+  assert.equal(a.log.aimRig[a.log.aimRig.length - 1], true, 'M5: target rings stay visible through IMPACT (flash at contact)');
+  assert.equal(a.log.aimRig.includes(false), false, 'SWING never hides the whole aim rig any more');
 
   // Frozen afterwards: further clock steps never move the sampled position, and requestEarlyFinish is a no-op.
   a.crosshair.requestEarlyFinish();
@@ -176,7 +188,7 @@ test('P waits for a substep to COMPLETE when the request frame is shorter than o
   assert.equal(a.log.labels.length, 0);
 
   // The next half completes exactly one substep → the early finish lands on tick P_TICK + 1.
-  assert.equal(a.state.update(H / 2), a.flight);
+  assert.equal(a.state.update(H / 2), a.impact);
   assert.equal(a.crosshair.substeps, P_TICK + 1);
   assert.equal(a.crosshair.expiryTick, P_TICK + 1);
   const ref = referenceAt(P_TICK + 1);
@@ -187,7 +199,7 @@ test('P waits for a substep to COMPLETE when the request frame is shorter than o
 test('P immediately at swing start still executes one full substep (never a zero-tick sample)', () => {
   const a = makeHarness();
   assert.equal(a.state.onGesture('key', 'KeyP'), null);
-  assert.equal(a.state.update(H), a.flight);
+  assert.equal(a.state.update(H), a.impact);
   assert.equal(a.crosshair.substeps, 1);
   assert.equal(a.crosshair.expiryTick, 1);
   const ref = referenceAt(1);
@@ -199,10 +211,10 @@ test('without P the swing runs the full configured timer; P after expiry is a no
   const a = makeHarness();
   for (let i = 0; i < SWING_TICKS - 1; i += 1) assert.equal(a.state.update(H), null);
   assert.equal(a.crosshair.expired, false);
-  assert.equal(a.state.update(H), a.flight, 'expires at the configured timer tick');
+  assert.equal(a.state.update(H), a.impact, 'expires at the configured timer tick and hands off to IMPACT');
   assert.equal(a.crosshair.substeps, SWING_TICKS);
   assert.equal(a.crosshair.expiryTick, SWING_TICKS);
-  assert.equal(a.log.labels.length, 1);
+  assert.equal(a.log.labels.length, 0, 'M5: no label at expiry — it pops at contact inside IMPACT');
 
   const before = { x: a.crosshair.x, y: a.crosshair.y };
   a.crosshair.requestEarlyFinish();
@@ -229,12 +241,12 @@ test('restart (blur/refocus, open item #14) clears a pending P request: the rest
   // It still ends normally at the configured timer.
   let finished: GameState | null = null;
   for (let i = 200; i < SWING_TICKS + 5 && finished === null; i += 1) finished = a.state.update(H);
-  assert.equal(finished, a.flight);
+  assert.equal(finished, a.impact);
   assert.equal(a.crosshair.substeps, SWING_TICKS);
   assert.equal(a.crosshair.expiryTick, SWING_TICKS);
 });
 
-test('P with a forced MISS fixture goes straight to RESULT (no flight), label MISS — like an expired whiff', () => {
+test('P with a forced MISS fixture hands off to IMPACT (M5 whiff pass-over runs before RESULT)', () => {
   const a = makeHarness();
   a.ctx.forcedZone = resolveZoneFixture('miss');
   assert.notEqual(a.ctx.forcedZone, null);
@@ -242,38 +254,45 @@ test('P with a forced MISS fixture goes straight to RESULT (no flight), label MI
 
   assert.equal(a.state.onGesture('key', 'KeyP'), null);
   const next = a.state.update(H);
-  assert.equal(next, a.result, 'MISS skips FLIGHT and goes straight to RESULT');
+  assert.equal(next, a.impact, 'M5: MISS goes SWING → IMPACT (club passes over the ball) → RESULT, never FLIGHT');
   assert.equal(a.ctx.outcome?.region, 'miss');
   assert.equal(a.ctx.outcome?.label, 'MISS');
-  assert.equal(a.log.labels.length, 1);
-  assert.equal(a.log.labels[0]?.label, 'MISS');
-  assert.equal(a.log.labels[0]?.color, config.ui.labelColors.MISS);
+  assert.equal(a.log.labels.length, 0, 'label pops at contact, not at expiry');
+  assert.equal(a.log.marker[a.log.marker.length - 1], false, 'marker hides at expiry');
   assert.equal(a.crosshair.expired, true);
   assert.equal(a.crosshair.substeps, 41, 'forced position applied on the completed substep, after 40 steps + 1');
 });
 
-test('P in READY is an ordinary any-key start; P is ignored in FLIGHT / ROLL / RESULT (only R aborts)', () => {
+test('P in READY is an ordinary any-key start; P is ignored in IMPACT / FLIGHT / ROLL / RESULT (only R aborts)', () => {
   const h = makeHarness();
   const ready = fakeState('READY');
+  const swing = fakeState('SWING');
   const flight = fakeState('FLIGHT');
   const roll = fakeState('ROLL');
   const result = fakeState('RESULT');
-  const swing = fakeState('SWING');
 
   // READY: any fresh key (P included) starts SWING — so P, P = start + immediate shot.
   const readyState = createReadyState(h.ctx, () => swing);
   assert.equal(readyState.onGesture('key', 'KeyP'), swing);
   assert.equal(readyState.onGesture('pointer', ''), swing);
 
-  // FLIGHT / ROLL / RESULT: P does nothing; R still aborts to READY.
+  // IMPACT / FLIGHT / ROLL / RESULT: P does nothing; R still aborts to READY.
+  const impactState = createImpactState(h.ctx, { flight: () => flight, result: () => result, ready: () => ready });
   const flightState = createFlightState(h.ctx, { roll: () => roll, ready: () => ready });
   const rollState = createRollState(h.ctx, { result: () => result, ready: () => ready });
   const resultState = createResultState(h.ctx, { ready: () => ready });
-  for (const [name, state] of [['FLIGHT', flightState], ['ROLL', rollState], ['RESULT', resultState]] as const) {
+  for (const [name, state] of [
+    ['IMPACT', impactState],
+    ['FLIGHT', flightState],
+    ['ROLL', rollState],
+    ['RESULT', resultState],
+  ] as const) {
     assert.equal(state.onGesture('key', 'KeyP'), null, `${name}: P is ignored`);
     assert.equal(state.onGesture('key', 'KeyW'), null, `${name}: steering keys are ignored`);
+    assert.equal(state.onGesture('pointer', ''), null, `${name}: pointer is ignored`);
     assert.equal(state.onGesture('key', 'KeyR'), ready, `${name}: R still aborts to READY`);
   }
+  assert.equal(impactState.name, 'IMPACT');
   assert.equal(flightState.name, 'FLIGHT');
   assert.equal(rollState.name, 'ROLL');
   assert.equal(resultState.name, 'RESULT');

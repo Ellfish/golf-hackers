@@ -15,11 +15,18 @@ import { createCounters } from './counters';
  *       under the shot label is gone: the real counters replace it. Counters are
  *       visible during FLIGHT, ROLL and RESULT and hidden (reset) in READY/SWING.
  *
- * Visibility is driven by one attribute, `#ui-layer[data-state="ready|swing|flight|roll|result"]`:
+ * Visibility is driven by one attribute, `#ui-layer[data-state="ready|swing|impact|flight|roll|result"]`:
  *   ready          → prompt only;
  *   swing          → indicator/hint + timer bar;
+ *   impact (M5)    → nothing extra: the timer bar is gone, the counters are not
+ *                    up yet; the shot label is class-driven (hidden until contact,
+ *                    when it pops inside IMPACT);
  *   flight / roll  → counters; shot label stays (it is toggled by class, not state);
  *   result         → counters + shot label.
+ *
+ * M5: the shot label pops at the contact instant (states/impact.ts calls
+ * `showOutcome`), and its CSS pop transition duration comes from
+ * `anim.labelPopMs` through the `--label-pop-ms` custom property set here.
  *
  * Hot-path discipline: `setSteering`, `updateTimerBar` and `placeTimerBar` do
  * no DOM reads and no layout-triggering writes — only `transform` on
@@ -29,7 +36,7 @@ import { createCounters } from './counters';
  * integer actually changes (at most a few dozen writes per shot).
  */
 
-export type UiState = 'ready' | 'swing' | 'flight' | 'roll' | 'result';
+export type UiState = 'ready' | 'swing' | 'impact' | 'flight' | 'roll' | 'result';
 
 export interface UiOverlay {
   /** Lights the arrow glyphs from the live steering vector (x right, y up, |v| ≤ 1). */
@@ -54,7 +61,7 @@ export interface UiOverlay {
     viewportWidth: number,
     viewportHeight: number,
   ): void;
-  /** Shows the big shot label in `color`; it stays visible through FLIGHT / ROLL / RESULT until `hideOutcome`. */
+  /** Shows the big shot label in `color` with the pop-in (M5: called at the contact instant by IMPACT); it stays visible through FLIGHT / ROLL / RESULT until `hideOutcome`. */
   showOutcome(label: ShotLabel, color: string): void;
   /** Hides the shot label (READY / next swing start). */
   hideOutcome(): void;
@@ -171,6 +178,8 @@ export function createUiOverlay(): UiOverlay {
   rootStyle.setProperty('--indicator-active-color', config.ui.indicatorActiveColor);
   rootStyle.setProperty('--timer-fill-color', config.ui.timerBar.fillColor);
   rootStyle.setProperty('--timer-pulse-color', config.ui.timerBar.pulseColor);
+  // M5: shot-label pop duration at contact (styles/ui.css reads --label-pop-ms).
+  rootStyle.setProperty('--label-pop-ms', `${Math.max(0, config.anim.labelPopMs)}ms`);
 
   // --- Steering indicator + touch hint (M2) --------------------------------
   const indicator = document.createElement('div');

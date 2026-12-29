@@ -14,7 +14,9 @@ import type { GameContext, GameState, GestureKind } from './game-state';
  *   - the counters keep their final (frozen) targets and the state hands off to
  *     RESULT.
  * A 'none' roll class (chunk) is already stopped when FLIGHT lands: the first
- * ROLL frame freezes the trail and moves on to RESULT.
+ * ROLL frame freezes the trail and moves on to RESULT. M5: `update` also keeps
+ * the club's follow-through/fade clock running (`advanceClubSwing`, a no-op
+ * once the club has faded).
  *
  * R aborts to READY at any point.
  */
@@ -34,6 +36,8 @@ export function createRollState(ctx: GameContext, next: RollNext): GameState {
     exit(): void {},
 
     update(dt: number): GameState | null {
+      // M5: keep advancing the club follow-through/fade in case a very short flight outlives it.
+      ctx.advanceClubSwing(dt);
       const sim = ctx.sim;
       if (sim.phase === 'roll') {
         // Spin for this frame's travel, then advance the fixed-substep roll.

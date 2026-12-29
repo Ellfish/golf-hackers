@@ -170,6 +170,112 @@ export interface MarkerConfig {
   pulseAmplitude: number;
 }
 
+/**
+ * Club & impact animation (M5, PLAN §3 / §8 / §10 / §13) — the look of the club
+ * head + fading shaft stub and the sweep/follow-through choreography. The
+ * timing of the sweep-in itself is `anim.clubSwingMs`; the ring flash and label
+ * pop use `anim.impactFlashMs` / `anim.labelPopMs`.
+ *
+ * Geometry frame (view/club.ts): the club's local origin is the FACE CENTRE;
+ * the face plane is local XY (width × height) with its normal pointing
+ * downrange (−Z at contact), the back of the head runs toward the camera (+Z),
+ * +X is the toe (right from the behind-ball camera) and −X the heel/hosel side
+ * (PLAN §13: hosel on the lower-left of the clubhead from the behind-ball view).
+ *
+ * Sweep space: the camera-parallel target frame of the aiming rig through the
+ * teed ball — x right, y up (in ring-radius units: 1 = `rings.radiusMultiple` ×
+ * `scene.ball.radiusM`), z toward the camera in metres. The face centre starts
+ * at (entryXRingRadii, entryYRingRadii) + `entryDepthM` toward the camera —
+ * below the bottom of the tee framing — and arrives EXACTLY at the marker's
+ * final position (x, y, z = 0) at contact: the impact geometry made visible
+ * (marker high ⇒ club centre high ⇒ thin/top; top rim ⇒ whiff; bottom rim ⇒
+ * ground-first chunk).
+ */
+export interface ClubSwingConfig {
+  /** Chunky faceted club head (octagonal beveled slab, low-poly toon). */
+  head: {
+    /** Face width (heel → toe, local X), metres. */
+    widthM: number;
+    /** Face height (sole → top line, local Y), metres. */
+    heightM: number;
+    /** Head depth from the face plane (z = 0) back toward the camera (+Z), metres. */
+    thicknessM: number;
+    /** Corner chamfer of the octagonal outline, % of `heightM` (chunky cut corners). */
+    chamferPct: number;
+    /** Bevel size on the front/back edges of the slab, metres. */
+    bevelM: number;
+    /** Main head colour (CSS hex, sRGB). */
+    color: string;
+    /** Raised back-pad colour — the face of the head the camera actually sees (CSS hex, sRGB). */
+    backColor: string;
+    /** Back pad width, % of `widthM`. */
+    backWidthPct: number;
+    /** Back pad height, % of `heightM`. */
+    backHeightPct: number;
+    /** How far the back pad stands proud of the head's back face, metres. */
+    backDepthM: number;
+    /** Whole-club roll about the view axis in the square (contact) pose, degrees (+ = toe up). */
+    tiltDeg: number;
+  };
+  /** Hosel: the short faceted neck joining the head's lower-left (heel) corner to the shaft. */
+  hosel: {
+    /** Hosel length along the shaft axis, metres. */
+    lengthM: number;
+    /** Hosel radius at the head, metres. */
+    radiusM: number;
+    /** Hosel colour (CSS hex, sRGB). */
+    color: string;
+  };
+  /** Shaft stub: a faceted cylinder that fades out about halfway up (vertex-alpha gradient, no post-processing). */
+  shaft: {
+    /** Stub length measured from the top of the hosel along the shaft axis, metres. */
+    lengthM: number;
+    /** Shaft radius, metres. */
+    radiusM: number;
+    /** Shaft colour (CSS hex, sRGB). */
+    color: string;
+    /** Fraction of the stub (from the hosel, %) that stays fully opaque; the alpha then eases to 0 at the tip. */
+    fadeStartPct: number;
+    /** Lean of the shaft from vertical toward the heel side (−X), degrees (the shaft rises up-left). */
+    leanLeftDeg: number;
+    /** Lean of the shaft from vertical toward the camera (+Z), degrees. */
+    leanForwardDeg: number;
+  };
+  /** Sweep-in: entry pose below the screen → the marker's final position over `anim.clubSwingMs`. */
+  sweep: {
+    /** Face-centre entry X in the target frame, ring-radius units (relative to the ball centre). */
+    entryXRingRadii: number;
+    /** Face-centre entry Y in the target frame, ring-radius units (well below the bottom of the tee framing). */
+    entryYRingRadii: number;
+    /** Entry depth toward the camera (closer than the target plane), metres. */
+    entryDepthM: number;
+    /** Entry rotation offsets (degrees) relative to the square contact pose; all decay to 0 at contact. */
+    entryRollDeg: number;
+    entryYawDeg: number;
+    entryPitchDeg: number;
+    /** Sweep-in easing over 0 → 1: 'inQuad' (t²) or 'inCubic' (t³) — accelerating like a real downswing, full speed at contact. */
+    easing: 'inQuad' | 'inCubic';
+  };
+  /** Follow-through: after contact the club carries on down the line, decelerating, away from the camera. */
+  follow: {
+    /** Follow-through travel duration after contact, ms (decelerating ease-out). */
+    ms: number;
+    /** Follow-through offset from the contact point in the target frame, ring-radius units (−X = left, +Y = up). */
+    offsetXRingRadii: number;
+    offsetYRingRadii: number;
+    /** Follow-through depth away from the camera (downrange), metres. */
+    awayM: number;
+    /** Rotation offsets (degrees) reached at the end of the follow-through travel (from the square contact pose). */
+    rollDeg: number;
+    yawDeg: number;
+    pitchDeg: number;
+    /** Follow-through easing: 'outQuad' (1−(1−t)²) or 'outCubic' (1−(1−t)³). */
+    easing: 'outQuad' | 'outCubic';
+  };
+  /** Whole-club fade-out after contact, ms (smoothstep alpha 1 → 0 starting at the contact instant; 0 = gone at contact). */
+  fadeMs: number;
+}
+
 /** Relative-drag pointer steering (decision #3). */
 export interface InputConfig {
   /** Drag speed that maps to full-strength steering (input vector magnitude 1), CSS px/s. */
@@ -285,11 +391,11 @@ export interface CameraConfig {
 }
 
 export interface AnimConfig {
-  /** Club-face sweep duration at impact, ms (M5). */
+  /** Club-face sweep-in duration at impact, ms (M5: SWING expiry → contact; the IMPACT state lasts exactly this long). */
   clubSwingMs: number;
-  /** Ring impact flash duration, ms (M5). */
+  /** Ring impact flash duration, ms (M5: rings flash `ui.labelColors[label]` at strength 1 at contact, decaying linearly to 0). */
   impactFlashMs: number;
-  /** Shot-label pop-in duration, ms (M7). */
+  /** Shot-label pop-in duration, ms (M5: the label pops at the contact instant; drives the CSS pop animation via `--label-pop-ms`). */
   labelPopMs: number;
   /** Counter smoothing rate (damped lerp), 1/s (M4). */
   counterLerp: number;
@@ -480,6 +586,8 @@ export interface GameConfig {
   swing: SwingConfig;
   /** Aiming marker look (M4.5 — replaces the M2 `crosshair` view block; the steering sim stays systems/crosshair.ts). */
   marker: MarkerConfig;
+  /** Club view + impact choreography (M5 — replaces the IMPACT stub; timing of the sweep is `anim.clubSwingMs`). */
+  club: ClubSwingConfig;
   input: InputConfig;
   camera: CameraConfig;
   anim: AnimConfig;
@@ -576,6 +684,59 @@ export const config: GameConfig = {
     pulseAmplitude: 0.15, // chosen default: glow radius ±15%, glow brightness ±9%, core radius ±9% — subtle, still visible in motion
   },
 
+  // M5: the club (chunky toon head + fading shaft stub) and its sweep choreography. All geometry is in
+  // metres at real world scale (like the ball/tee); target-frame offsets are in ring-radius units
+  // (1 = 0.059125 m at the defaults). The sweep-in duration is anim.clubSwingMs (220 ms), the ring
+  // flash anim.impactFlashMs (120 ms). Tune these by eye (PLAN §11: feel tuning is config edits).
+  club: {
+    head: {
+      widthM: 0.072, // chosen default: ~1.7 ball diameters wide (~161 px at 1280×800) — chunky, clearly wider than the ball, fits inside the 264 px target ring
+      heightM: 0.038, // chosen default: ~0.9 ball diameters tall (~85 px); at the top-rim whiff the head's bottom edge clears the ball, at the bottom rim its top edge sits below the ball (see below)
+      thicknessM: 0.03, // chosen default: deep slab — the face plane sits at the marker plane and the body runs back toward the camera past the ball's radius
+      chamferPct: 22, // chosen default: octagonal cut corners (22% of height) read as a chunky cartoon iron head
+      bevelM: 0.004, // chosen default: 4 mm chamfers on the front/back edges catch the toon bands
+      color: '#8fa6bd', // chosen default: cool mid steel-blue body — reads on both the pastel field and the black void
+      backColor: '#e6eef6', // chosen default: bright raised back pad (the face toward the camera) — two-tone chunky look
+      backWidthPct: 60, // chosen default: back pad = 60% of head width
+      backHeightPct: 56, // chosen default: back pad = 56% of head height
+      backDepthM: 0.011, // chosen default: pad stands 11 mm proud of the back face
+      tiltDeg: 10, // chosen default: toe sits 10° up at contact (classic iron address look, breaks the boxy symmetry)
+    },
+    hosel: {
+      lengthM: 0.016, // chosen default: short neck from the heel corner up the shaft axis
+      radiusM: 0.005, // chosen default: ~9 px radius at 1280×800 — chunky but clearly thinner than the head
+      color: '#6f8499', // chosen default: darker steel than the head so the joint reads
+    },
+    shaft: {
+      lengthM: 0.1, // chosen default: ~223 px along the shaft axis at 1280×800 — a stub, not a full shaft (PLAN §3)
+      radiusM: 0.0036, // chosen default: ~6.4 px radius, slimmer than the hosel
+      color: '#2f3a46', // chosen default: dark graphite — pops on the pastel field; the upper fade leans on the shaft reading as a fading stub
+      fadeStartPct: 38, // chosen default: opaque for the first 38% of the stub, then vertex alpha eases to 0 at the tip ("fades out halfway up")
+      leanLeftDeg: 28, // chosen default: shaft rises up-left toward the golfer's hands (PLAN §13: hosel on the lower-left)
+      leanForwardDeg: 10, // chosen default: leans slightly toward the camera (+Z) so the stub reads in front of the head
+    },
+    sweep: {
+      entryXRingRadii: -0.45, // chosen default: enters slightly left of centre, sweeps up-right into the ball
+      entryYRingRadii: -3.8, // chosen default: 3.8 ring radii below the ball (screen bottom is ~2.84) — fully off-screen at t = 0
+      entryDepthM: 0.1, // chosen default: 10 cm closer to the camera at entry (~1.2× bigger on screen), receding to the ball plane at contact
+      entryRollDeg: -26, // chosen default: arrives laid back (toe down 26°) and squares up at contact
+      entryYawDeg: -18, // chosen default: arrives slightly open, squares at contact
+      entryPitchDeg: 10, // chosen default: slight sole-first pitch at entry, squares at contact
+      easing: 'inQuad', // chosen default: t² — accelerating like a real downswing, 2× average speed at contact; 'inCubic' is the snappier alternative
+    },
+    follow: {
+      ms: 160, // chosen default: decelerating carry-through after contact (~10 frames at 60 fps)
+      offsetXRingRadii: -0.8, // chosen default: club head carries up-left around the body (~106 px left)
+      offsetYRingRadii: 0.9, // chosen default: and rises ~0.9 ring radii (~119 px up)
+      awayM: 0.16, // chosen default: 16 cm away from the camera (downrange) — the "hit forwards, away from the camera" read
+      rollDeg: 28, // chosen default: turns over toe-up through the follow-through
+      yawDeg: -22, // chosen default: head wraps around (toe swings toward the camera)
+      pitchDeg: 8, // chosen default: slight forward pitch as it goes
+      easing: 'outCubic', // chosen default: 1−(1−t)³ — fast at contact, gently decelerating
+    },
+    fadeMs: 220, // chosen default: smoothstep fade over 220 ms from contact — gone before the 250 ms arc-preview camera ease finishes, so it never lingers in the arc framing
+  },
+
   input: {
     dragFullForcePxPerSec: 900, // chosen default: a brisk ~15 px/frame swipe at 60 fps gives full steering force
     dragSmoothing: 25, // chosen default: 1/s one-pole filter (≈40 ms time constant) — smooth drags, ~0.1 s to stop
@@ -624,9 +785,9 @@ export const config: GameConfig = {
   },
 
   anim: {
-    clubSwingMs: 220, // PLAN default (§9)
-    impactFlashMs: 120, // PLAN default (§9)
-    labelPopMs: 250, // PLAN default (§9)
+    clubSwingMs: 220, // PLAN default (§9) — M5: sweep-in duration = IMPACT state duration (expiry → contact)
+    impactFlashMs: 120, // PLAN default (§9) — M5: ring flash decay
+    labelPopMs: 250, // PLAN default (§9) — M5: label pop-in at contact
     counterLerp: 8, // PLAN default (§9)
     resultHoldSeconds: 2.2, // PLAN default (§4 / §9)
     // M4: M3's placeholder `outcomeHoldSeconds` (1.6 s) is REMOVED — SWING now hands off to FLIGHT → ROLL → RESULT.

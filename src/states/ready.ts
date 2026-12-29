@@ -9,7 +9,10 @@ import type { GameContext, GameState } from './game-state';
  * trail is emptied, the distance + apex counters are zeroed and hidden, the shot
  * label is hidden, the target rings (edge ring + good-zone halo; the sweet-spot
  * ring was removed in M4.5) re-appear around the teed ball and the impact marker
- * stays hidden until a swing starts (M2/M3/M4.5 look). The last outcome stays
+ * stays hidden until a swing starts (M2/M3/M4.5 look). M5: READY also clears the
+ * impact effects (`resetImpactFx`: hides the club, cancels any ring flash and
+ * restores the rings' normal colours, so an R abort mid-IMPACT or a cut from
+ * mid-flash lands clean). The last outcome stays
  * in `ctx.outcome` for the debug overlay (M3 behaviour). M4.5 interim: READY also
  * cuts the camera straight back to the tee framing (`ctx.cutCameraToTee()`),
  * undoing the FLIGHT arc-preview re-aim (M6 replaces this with an animated return).
@@ -38,6 +41,7 @@ export function createReadyState(ctx: GameContext, getSwingState: () => GameStat
       ctx.ui.resetCounters();
       ctx.setAimRigVisible(true); // rings re-appear at READY
       ctx.setMarkerVisible(false); // the impact marker only shows while the timer runs
+      ctx.resetImpactFx(); // M5: hide the club, clear any ring flash (R abort mid-IMPACT / mid-flash)
       ctx.sim.resetIdle();
       ctx.shot = null;
       ctx.resetBall();

@@ -5,10 +5,13 @@ import type { GameContext, GameState, GestureKind } from './game-state';
  * RESULT state (M4, PLAN.md §4) — the final label + numbers hold, then READY.
  *
  * Reached from ROLL (ball stopped, trail fading out over
- * `anim.trail.fadeSeconds`) or straight from SWING on a MISS (ball still on the
- * tee, counters read 0, label MISS). The shot label is already on screen and
- * persists; the counters stay visible and keep damping so they settle on the
- * frozen final numbers (apex never animates back down).
+ * `anim.trail.fadeSeconds`) or straight from IMPACT on a MISS (whiff: the club
+ * passed over the teed ball, no flash, no launch; counters read 0, label MISS).
+ * The shot label popped at the contact instant and persists; the counters stay
+ * visible and keep damping so they settle on the frozen final numbers (apex
+ * never animates back down). M5: `update` keeps advancing the club's
+ * follow-through + fade (`advanceClubSwing`) — for a MISS the whiff pass-over
+ * finishes here; for flying shots it is a no-op once the fade ended in FLIGHT.
  *
  * M4 hold is AUTO-EXPIRE ONLY: after `anim.resultHoldSeconds` the state returns
  * to READY (instant ball re-tee, counter/label reset; M4.5 interim: the camera
@@ -36,6 +39,9 @@ export function createResultState(ctx: GameContext, next: ResultNext): GameState
     exit(): void {},
 
     update(dt: number): GameState | null {
+      // M5: the whiff club pass-over (MISS goes IMPACT → RESULT) keeps its follow-through + fade
+      // running here; for flying shots this is a no-op once the fade finished in FLIGHT.
+      ctx.advanceClubSwing(dt);
       // Continue damping toward the frozen targets (sim is idle for MISS → zeros).
       ctx.ui.updateCounters(ctx.sim.distanceM, ctx.sim.apexM, dt);
       holdRemaining -= dt;
