@@ -8,7 +8,12 @@ import { config } from '../config';
  * key already held when the game (or a swing) starts applies force immediately
  * (open item #11) — nothing here is consumed by a start gesture.
  *
- * Any-key start / tap-to-start belong to the M3 state machine, not this module.
+ * Any-key start / tap-to-start belong to the M3 state machine (states/ready.ts,
+ * states/swing.ts), not this module. M3 uses that to compose tap-to-start with
+ * drag steering: the pointerdown that starts a swing is NOT consumed, so this
+ * module still latches it as the active drag pointer — the same finger then
+ * steers as soon as it moves (start + steer in one gesture). `resetDrag` clears
+ * the leftover filter force when a swing begins so every swing starts at rest.
  */
 
 /** A 2D steering vector: x right, y up, |v| ≤ 1. */
@@ -23,6 +28,14 @@ export interface InputSystem {
    * filter by `dt` seconds. Allocation-free; safe to call every frame.
    */
   sample(out: SteerVector, dt: number): void;
+  /**
+   * M3: zeroes the drag filter and accumulated pointer travel without releasing
+   * the active pointer. Called when a swing starts so a new swing begins at rest
+   * (no leftover steering force from the previous swing), while a finger/mouse
+   * already down (e.g. the tap that started the swing) stays the steering pointer
+   * and steers as soon as it moves.
+   */
+  resetDrag(): void;
 }
 
 /** Held-key bits. */
@@ -139,6 +152,13 @@ export function createInput(): InputSystem {
   });
 
   return {
+    resetDrag: (): void => {
+      dragPxX = 0;
+      dragPxY = 0;
+      dragX = 0;
+      dragY = 0;
+    },
+
     sample: (out: SteerVector, dt: number): void => {
       // Keys: combined, two-key diagonals normalised to unit length.
       let keyX = 0;

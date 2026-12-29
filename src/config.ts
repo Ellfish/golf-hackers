@@ -51,6 +51,19 @@ export interface ZonesConfig {
   hookBandPct: number;
 }
 
+/**
+ * Layered-sine drift (PLAN §5: "3 sines, random phases per shot, driftFrequency,
+ * scaled by driftStrength"). Per axis the drift acceleration is
+ *   driftStrength · Σ_k weights[k] · sin(2π · driftFrequency · freqMultipliers[k] · t + phase_k)
+ * with one random phase per layer per axis drawn at each swing start.
+ */
+export interface DriftLayersConfig {
+  /** Frequency multipliers of the 3 sine layers relative to `driftFrequency` (layer 0 uses the base frequency). */
+  freqMultipliers: readonly [number, number, number];
+  /** Relative weight of each layer. Kept summing to 1 so peak |drift| per axis ≈ driftStrength. */
+  weights: readonly [number, number, number];
+}
+
 export interface SwingConfig {
   /** How long the crosshair minigame lasts, seconds. */
   timerSeconds: number;
@@ -62,6 +75,8 @@ export interface SwingConfig {
   driftStrength: number;
   /** Base frequency of the layered-sine drift noise, Hz. */
   driftFrequency: number;
+  /** Shape of the 3-sine drift per axis (M3). */
+  driftLayers: DriftLayersConfig;
   /** Per-second velocity damping: v *= exp(−damping · dt). */
   damping: number;
   /** Fixed simulation substep rate for the crosshair dynamics, Hz (PLAN §5: 120). */
@@ -149,12 +164,35 @@ export interface InputConfig {
   dragSmoothing: number;
 }
 
+/** The eight shot labels shown by the UI (PLAN.md §8). */
+export type ShotLabel = 'PERFECT' | 'GOOD' | 'TOP' | 'CHUNK' | 'SLICE' | 'HOOK' | 'SHANK' | 'MISS';
+
+/** Timer bar colours (M3). Size / position offsets are CSS; the anchor point is the projected ring bottom. */
+export interface TimerBarUiConfig {
+  /** Fill colour while the timer drains normally (CSS hex, sRGB). */
+  fillColor: string;
+  /** Fill colour while pulsing in the final `swing.timerPulseSeconds` (CSS hex, sRGB). */
+  pulseColor: string;
+}
+
 /** HTML overlay UI (PLAN.md §8). Layout and sizes are CSS; these are the tunables shared with config. */
 export interface UiConfig {
   /** Fill colour of arrow-key caps while their direction is active (CSS hex, sRGB). */
   indicatorActiveColor: string;
   /** Hint shown instead of the arrow cluster on touch / coarse-pointer devices. */
   touchHint: string;
+  /** Colour per shot label (M3): the big word shown at timeout is painted in its label's colour. */
+  labelColors: Readonly<Record<ShotLabel, string>>;
+  /**
+   * READY prompt on touch / coarse-pointer devices (PLAN §4). Selected by the same
+   * `(hover: none) and (pointer: coarse)` media query M2 uses to swap the arrow
+   * cluster for the touch hint, and swapped live if the device mode changes.
+   */
+  readyPromptTouch: string;
+  /** READY prompt on mouse / keyboard devices (PLAN §4). Never mentions any specific key (R-restart is hidden). */
+  readyPromptKey: string;
+  /** Timer bar colours (M3). */
+  timerBar: TimerBarUiConfig;
 }
 
 export interface CameraConfig {
@@ -198,6 +236,13 @@ export interface AnimConfig {
   counterLerp: number;
   /** How long the RESULT label + numbers hold, seconds (M7). */
   resultHoldSeconds: number;
+  /**
+   * M3 placeholder outcome hold, seconds: how long the shot label stays up after the
+   * timer expires before the loop returns to READY. The hold is auto-expire only (no
+   * input skip). M4 replaces this with ball flight + roll and hands back to
+   * `resultHoldSeconds`.
+   */
+  outcomeHoldSeconds: number;
   /** Ball flight trail (M4). */
   trail: {
     /** Number of pooled trail points. */
@@ -362,7 +407,9 @@ export interface GameConfig {
   ui: UiConfig;
   /**
    * `overlay` is OR-ed with the `?debug=1` URL override.
-   * `seed` / `forceZone` mirror `?seed=` / `?zone=` (behaviour lands with M3+).
+   * `seed` / `forceZone` are the config mirrors of `?seed=` / `?zone=` (M3 test
+   * harness, systems/rng.ts + systems/impact-model.ts fixtures); the URL param wins
+   * when present, and `seed` undefined means a fresh random seed each load.
    */
   debug: { overlay: boolean; seed?: number; forceZone?: string };
 }
@@ -425,6 +472,12 @@ export const config: GameConfig = {
     inputForce: 2.5, // chosen default: radii/s² — with damping 2.0, ~0.7 radii of travel per second of held input
     driftStrength: 0.9, // chosen default: radii/s² — ~36% of inputForce, a real nuisance but heritable
     driftFrequency: 0.45, // chosen default: Hz — base frequency of the three-sine drift per axis
+    // M3 chosen defaults: three incommensurate layers (1×, ~1.9×, ~3.2× base ⇒ 0.45 / 0.855 / 1.44 Hz)
+    // so the wander never visibly repeats; weights sum to 1 so peak |drift| per axis = driftStrength.
+    driftLayers: {
+      freqMultipliers: [1, 1.9, 3.2], // chosen default: layer 0 is the base frequency
+      weights: [0.55, 0.3, 0.15], // chosen default: 0.55 + 0.30 + 0.15 = 1
+    },
     damping: 2.0, // chosen default: 1/s — snappy response, settles quickly
     substepHz: 120, // PLAN default (§5): fixed 120 Hz substeps, deterministic under frame jitter
     startRadiusMinPct: 40.0, // PLAN default (§6.1)
@@ -485,6 +538,7 @@ export const config: GameConfig = {
     labelPopMs: 250, // PLAN default (§9)
     counterLerp: 8, // PLAN default (§9)
     resultHoldSeconds: 2.2, // PLAN default (§4 / §9)
+    outcomeHoldSeconds: 1.6, // chosen default (M3): short placeholder hold so the label reads clearly without slowing repeated swings; M4 replaces it with flight/roll + resultHoldSeconds
     trail: {
       points: 96, // PLAN default (§9)
       fadeSeconds: 1.2, // PLAN default (§9)
@@ -561,6 +615,27 @@ export const config: GameConfig = {
   ui: {
     indicatorActiveColor: '#ffd84a', // chosen default: warm yellow keycap fill — matches the sweet-spot gold family
     touchHint: 'drag to steer', // PLAN §8 wording
+    // M3 chosen defaults: one distinct hue per label, all bright enough to read on the
+    // dark translucent label pill over the pastel field. Text is always shown too (open item #20).
+    labelColors: {
+      PERFECT: '#ffd84a', // gold — matches the sweet-spot ring
+      GOOD: '#7dff8a', // fresh green
+      TOP: '#7dd3fc', // sky blue — thin/low runner
+      CHUNK: '#d2a165', // turf brown
+      SLICE: '#ff9a3c', // orange
+      HOOK: '#c08cff', // violet
+      SHANK: '#ff5c7a', // hot red-pink
+      MISS: '#c3ccd6', // cool grey
+    },
+    // M3 chosen defaults: device-adaptive READY prompt (PLAN §4) — exact wording.
+    // The R-restart key is a hidden testing convenience (PLAN §10 M3) — never advertised
+    // in any on-screen surface.
+    readyPromptTouch: 'tap to swing',
+    readyPromptKey: 'press any key to swing',
+    timerBar: {
+      fillColor: '#ffffff', // chosen default: clean white fill on the dark track, readable over turf and void
+      pulseColor: '#ffd84a', // chosen default: warm gold while pulsing in the last swing.timerPulseSeconds
+    },
   },
 
   debug: {

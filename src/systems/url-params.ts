@@ -2,12 +2,12 @@
  * URL query-param helper (PLAN.md §9, §12).
  *
  * Supported params:
- *   ?debug=1      show the FPS / diagnostics overlay (consumed in M0)
- *   ?seed=n       deterministic drift + start (behaviour lands in M3+)
- *   ?zone=shank   force the final crosshair position / outcome (behaviour lands in M3+)
+ *   ?debug=1      show the FPS / frame / crosshair / outcome diagnostics overlay (M0, extended in M3)
+ *   ?seed=n       deterministic RNG for the random crosshair start + drift phases (M3, systems/rng.ts)
+ *   ?zone=shank   force the sampled final crosshair position to a fixture point (M3, systems/impact-model.ts)
  *
- * M0 only acts on `debug`; the others are parsed here so later milestones read
- * them without inventing another parsing layer.
+ * Parsed once at boot in main.ts (M3 consumes all three; `config.debug.seed` /
+ * `config.debug.forceZone` are the config-side mirrors when a param is absent).
  */
 
 export interface UrlParams {

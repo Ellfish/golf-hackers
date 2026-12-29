@@ -114,7 +114,186 @@
 
 /* --- Clearance for the debug HUD (?debug=1 toggles body.debug-on) ---------- */
 
+/* M3: the HUD is now 4 rows (~91 px tall), so push the steering rig clear of it. */
 .debug-on .steer-indicator,
 .debug-on .steer-hint {
-  top: calc(max(10px, env(safe-area-inset-top)) + 72px);
+  top: calc(max(10px, env(safe-area-inset-top)) + 100px);
+}
+
+/* ========================================================================
+   M3 — swing minigame overlay: READY prompt, timer bar, shot label.
+   Visibility is driven by #ui-layer[data-state="ready|swing|hold"].
+   ======================================================================== */
+
+/* Steering rig only exists while a swing is being steered (M3). */
+.steer-indicator,
+.steer-hint {
+  transition: opacity 120ms linear;
+}
+
+.ui-layer[data-state="ready"] .steer-indicator,
+.ui-layer[data-state="ready"] .steer-hint,
+.ui-layer[data-state="hold"] .steer-indicator,
+.ui-layer[data-state="hold"] .steer-hint {
+  opacity: 0;
+}
+
+/* --- READY prompt: bottom-centre pill, wording chosen per device (M3) ---- */
+
+.ready-prompt {
+  position: absolute;
+  left: 50%;
+  bottom: max(9vh, calc(env(safe-area-inset-bottom) + 26px));
+  width: max-content;
+  max-width: 92vw;
+  text-align: center;
+  color: #fff;
+  opacity: 0;
+  transform: translate(-50%, 8px);
+  transition:
+    opacity 160ms ease-out,
+    transform 200ms ease-out;
+}
+
+.ui-layer[data-state="ready"] .ready-prompt {
+  opacity: 1;
+  transform: translate(-50%, 0);
+}
+
+.ready-prompt__main {
+  padding: 13px 26px;
+  border-radius: 999px;
+  background: rgba(6, 14, 9, 0.62);
+  box-shadow:
+    0 2px 0 rgba(0, 0, 0, 0.35),
+    0 0 0 2px rgba(255, 255, 255, 0.22) inset;
+  font-size: clamp(1.05rem, 2.6vw, 1.45rem);
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  line-height: 1.15;
+  text-shadow: 0 1px 0 rgba(0, 0, 0, 0.6);
+}
+
+/* --- Timer bar: anchor translated per frame to the projected ring bottom --- */
+
+.timer-bar-anchor {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 0;
+  height: 0;
+  opacity: 0;
+  transition: opacity 100ms linear;
+  will-change: transform;
+}
+
+.ui-layer[data-state="swing"] .timer-bar-anchor {
+  opacity: 1;
+}
+
+.timer-bar {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: clamp(150px, 30vw, 230px);
+  height: 11px;
+  /* The anchor is the ring's bottom edge; the gap sits the bar just below it. */
+  transform: translate(-50%, 16px);
+  transform-origin: 50% 50%;
+  border-radius: 999px;
+  background: rgba(6, 14, 9, 0.62);
+  box-shadow:
+    0 0 0 2px rgba(255, 255, 255, 0.45),
+    0 3px 10px rgba(0, 0, 0, 0.4);
+  overflow: hidden;
+}
+
+.timer-bar__fill {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: var(--timer-fill-color, #fff);
+  transform-origin: left center;
+  transform: scaleX(1);
+  will-change: transform;
+}
+
+.timer-bar.is-pulsing {
+  animation: timer-bar-pulse 0.36s ease-in-out infinite alternate;
+}
+
+.timer-bar.is-pulsing .timer-bar__fill {
+  background: var(--timer-pulse-color, #ffd84a);
+}
+
+@keyframes timer-bar-pulse {
+  from {
+    transform: translate(-50%, 16px) scale(1);
+    box-shadow:
+      0 0 0 2px rgba(255, 255, 255, 0.45),
+      0 3px 10px rgba(0, 0, 0, 0.4);
+  }
+  to {
+    transform: translate(-50%, 16px) scale(1.1);
+    box-shadow:
+      0 0 0 2px var(--timer-pulse-color, #ffd84a),
+      0 0 18px color-mix(in srgb, var(--timer-pulse-color, #ffd84a) 65%, transparent);
+  }
+}
+
+/* --- Shot label: big colour-coded word + would-be numbers line ------------ */
+
+.shot-label {
+  position: absolute;
+  left: 50%;
+  top: max(10vh, calc(env(safe-area-inset-top) + 46px));
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  width: max-content;
+  max-width: 94vw;
+  text-align: center;
+  opacity: 0;
+  transform: translate(-50%, 6px) scale(0.92);
+  transition:
+    opacity 130ms ease-out,
+    transform 180ms cubic-bezier(0.2, 1.4, 0.4, 1);
+}
+
+.shot-label.is-visible {
+  opacity: 1;
+  transform: translate(-50%, 0) scale(1);
+}
+
+/* Narrow screens + debug HUD: the HUD spans most of the width, so drop the label below it. */
+@media (max-width: 640px) {
+  .debug-on .shot-label {
+    top: calc(max(10vh, env(safe-area-inset-top) + 46px) + 92px);
+  }
+}
+
+.shot-label__word {
+  color: var(--shot-label-color, #fff);
+  font-size: clamp(2.3rem, 8.5vw, 4.6rem);
+  font-weight: 900;
+  letter-spacing: 0.045em;
+  line-height: 0.95;
+  white-space: nowrap;
+  -webkit-text-stroke: 0.075em rgba(5, 10, 8, 0.9);
+  paint-order: stroke fill;
+  text-shadow: 0 5px 0 rgba(0, 0, 0, 0.42);
+}
+
+.shot-label__sub {
+  padding: 6px 14px;
+  border-radius: 999px;
+  background: rgba(6, 14, 9, 0.62);
+  color: rgba(255, 255, 255, 0.95);
+  font-size: clamp(0.86rem, 2.3vw, 1.08rem);
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  line-height: 1.1;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
 }

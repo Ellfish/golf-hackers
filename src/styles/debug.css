@@ -18,7 +18,7 @@
   font-size: 12px;
   font-variant-numeric: tabular-nums;
   line-height: 1;
-  white-space: nowrap;
+  max-width: calc(100vw - 20px);
   pointer-events: none;
   user-select: none;
 }
@@ -29,8 +29,10 @@
 
 .debug-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
-  gap: 6px;
+  gap: 4px 6px;
+  white-space: nowrap;
 }
 
 .debug-metric {
@@ -45,9 +47,14 @@
   font-weight: 700;
 }
 
-/* Crosshair telemetry (normalised x, y in ring-radius units + r%). */
+/* Crosshair telemetry (normalised x, y in ring-radius units + r%) and timer. */
 .debug-value--aim {
   color: #7dd3fc;
+}
+
+/* Classified outcome telemetry (zone / label / would-be carry + apex). */
+.debug-value--outcome {
+  color: #ffd84a;
 }
 
 .debug-sep {

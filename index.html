@@ -18,10 +18,10 @@
     <!-- Static vignette overlay; strength comes from config.camera.vignette.strength via --vignette-strength. -->
     <div id="vignette" class="vignette" aria-hidden="true"></div>
 
-    <!-- HTML UI overlays (M2+: steering indicator / touch hint; later the timer bar, counters, label, result). -->
-    <div id="ui-layer" class="ui-layer" aria-hidden="true"></div>
+    <!-- HTML UI overlays (M2+: steering indicator / touch hint; M3: READY prompt, timer bar, shot label). -->
+    <div id="ui-layer" class="ui-layer" aria-hidden="true" data-state="ready"></div>
 
-    <!-- FPS / frame-time / draw-call / crosshair readout. Shown only with ?debug=1 (or config.debug.overlay). -->
+    <!-- FPS / frame-time / draw-call / crosshair / outcome readout. Shown only with ?debug=1 (or config.debug.overlay). -->
     <div id="debug-overlay" class="debug-overlay" aria-hidden="true" hidden>
       <div class="debug-row">
         <span class="debug-metric"><span id="debug-fps" class="debug-value">--</span> FPS</span>
@@ -36,6 +36,22 @@
         <span class="debug-metric">CH <span id="debug-ch" class="debug-value debug-value--aim">+0.00, +0.00</span></span>
         <span class="debug-sep">·</span>
         <span class="debug-metric">r <span id="debug-r" class="debug-value debug-value--aim">0.0%</span></span>
+        <span class="debug-sep">·</span>
+        <span class="debug-metric">START <span id="debug-start" class="debug-value debug-value--aim">--</span></span>
+      </div>
+      <div class="debug-row">
+        <span class="debug-metric">STATE <span id="debug-state" class="debug-value">READY</span></span>
+        <span class="debug-sep">·</span>
+        <span class="debug-metric">t <span id="debug-timer" class="debug-value debug-value--aim">--</span></span>
+        <span class="debug-sep">·</span>
+        <span class="debug-metric">ZONE <span id="debug-zone" class="debug-value debug-value--outcome">--</span></span>
+        <span class="debug-sep">·</span>
+        <span class="debug-metric">LABEL <span id="debug-label" class="debug-value debug-value--outcome">--</span></span>
+      </div>
+      <div class="debug-row">
+        <span class="debug-metric">CARRY <span id="debug-carry" class="debug-value debug-value--outcome">--</span></span>
+        <span class="debug-sep">·</span>
+        <span class="debug-metric">APEX <span id="debug-apex" class="debug-value debug-value--outcome">--</span></span>
       </div>
     </div>
 
