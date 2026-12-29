@@ -60,7 +60,7 @@ READY ──any key/tap──▶ SWING ──timer expires──▶ IMPACT ─�
 
 ## 5. The swing minigame
 
-**The ball IS the target.** A thin ring around the ball marks the target edge; a faint inner ring marks the good zone; a small centre ring marks the sweet spot. All diegetic (world-space, billboarded), sizes in config as % of ring radius.
+**The ball IS the target.** A thin ring around the ball marks the target edge; the good zone is the ball's own silhouette (decision #6, faint optional halo). **The sweet spot is deliberately NOT drawn** (user decision, post-M4.5): the perfect zone is invisible to the player — landing inside `zones.perfectRadiusPct` still scores PERFECT, discoverable by reward only. All diegetic (world-space, billboarded), sizes in config as % of ring radius. The aiming marker is a round, glowing impact pointer (§8), not a reticle.
 
 **Ring size (M1 finding):** at the current framing the teed ball spans ~12% of viewport height; a target-ring radius up to ~2.75× the ball radius keeps the whole target in the middle third on desktop and inside the width on a 390 px portrait phone. M2 adds that radius multiple as a config key. Default `radiusMultiple` 2.75, and with `goodRadiusPct` 36.4 (decision #6) the ball's own silhouette IS the good zone — M2 either draws a faint confirmation halo just beyond the silhouette, or lets the ball edge speak for itself.
 
@@ -166,8 +166,8 @@ Everything in config (§9). Defaults are first guesses — this is the block the
 
 | Element | Behaviour |
 |---|---|
-| Ball + target rings | Diegetic world-space quads around the ball; perfect/good rings faintly visible; flash the outcome colour at impact |
-| Crosshair | Chunky reticle with black outline; tilts slightly with velocity; speed never affects outcome |
+| Ball + target rings | Diegetic world-space quads around the ball: edge ring + optional good-zone halo; **sweet-spot ring not drawn** (hidden zone, §5); flash the outcome colour at impact (M5) |
+| Impact marker | Round glowing orb (red default, white-hot core) at the aim point — reads as "place of impact", not a reticle; subtle breathing pulse; speed never affects outcome (M4.5 redesign — the M2 four-arm reticle and its velocity tilt were removed) |
 | Timer bar | Centred under the ball; drains full→empty; pulses near zero |
 | Arrow-key indicator | Top-left cluster; pressed keys light up; on touch, replaced by a small "drag to steer" hint |
 | Distance counter | Top-right, LARGE; counts up during flight + roll (damped); whole metres |
