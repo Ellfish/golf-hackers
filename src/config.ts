@@ -567,8 +567,8 @@ export const config: GameConfig = {
   // outlineColor ('#05080c'), outlineOpacity (0.92), tiltDegPerRadiusPerSec (9.0), tiltMaxDeg (14.0).
   marker: {
     coreRadiusM: 0.0016, // chosen default: ~3.5 px radius white-hot core at 1280×800 (7 px across)
-    glowRadiusM: 0.0095, // chosen default: ~21 px glow radius at 1280×800 (~42 px across) — solid red inner glow + soft fade, well inside the ball's 48 px silhouette
-    color: '#ff4438', // M4.5 chosen default: red glow, distinct from SHANK's pink-red '#ff5c7a'; '#ffb020' (former sweet-spot orange) is the one-key alternative
+    glowRadiusM: 0.0095, // chosen default: ~21 px glow radius at 1280×800 (~42 px across) — solid orange inner glow + soft fade, well inside the ball's 48 px silhouette
+    color: '#ffb020', // user decision (post-M4.5 review): warm orange glow — red '#ff4438' was tried first and felt too intense; softer one-key alternatives: gold '#ffd84a', cool cyan '#7dd3fc'
     coreColor: '#ffffff', // M4.5 chosen default: white-hot core — reads on the white ball, the pastel-green field and the black void
     coreOpacity: 1.0, // chosen default: solid white-hot centre
     glowOpacity: 0.95, // chosen default: glow opacity of the saturated inner glow (full out to 42% of the pulsing radius, then fading smoothly to 0 at glowRadiusM)

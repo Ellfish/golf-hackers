@@ -168,7 +168,7 @@ Everything in config (§9). Defaults are first guesses — this is the block the
 | Element | Behaviour |
 |---|---|
 | Ball + target rings | Diegetic world-space quads around the ball: edge ring + optional good-zone halo; **sweet-spot ring not drawn** (hidden zone, §5); flash the outcome colour at impact (M5) |
-| Impact marker | Round glowing orb (red default, white-hot core) at the aim point — reads as "place of impact", not a reticle; subtle breathing pulse; speed never affects outcome (M4.5 redesign — the M2 four-arm reticle and its velocity tilt were removed) |
+| Impact marker | Round glowing orb (warm orange default, white-hot core) at the aim point — reads as "place of impact", not a reticle; subtle breathing pulse; speed never affects outcome (M4.5 redesign — the M2 four-arm reticle and its velocity tilt were removed; red was tried and rejected as too intense) |
 | Timer bar | Centred under the ball; drains full→empty; pulses near zero |
 | Arrow-key indicator | Top-left cluster; pressed keys light up; on touch, replaced by a small "drag to steer" hint |
 | Distance counter | Top-right, LARGE; counts up during flight + roll (damped); whole metres |
