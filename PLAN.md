@@ -1,6 +1,6 @@
 # Golf Hackers — Build Plan
 
-**Version:** 0.1 · **Date:** 2026-12-29 · **Status:** Planning complete (5 design decisions locked, see §13) — ready to start M0.
+**Version:** 0.2 · **Date:** 2026-12-29 · **Status:** Planning complete (5 design decisions locked, see §14; execution routing agreed, see §11) — ready to start M0.
 
 A cartoon 3D golf shot simulator for the browser. One input starts the swing, then you herd a drifting crosshair as close to the sweet spot as you can before the timer dies. Where the crosshair sits when time runs out decides whether you stripe it, top it, chunk it, slice it, hook it or shank it — then a drone camera chases the ball downrange.
 
@@ -25,7 +25,7 @@ A cartoon 3D golf shot simulator for the browser. One input starts the swing, th
 | Game flow | Plain finite state machine | Small game; no framework needed |
 | Testing | Manual checklists per milestone + seeded determinism; pure-TS unit tests for the impact model (it's a math module — cheap to test) | Keeps the loop light |
 
-Repo: `main` branch, origin `https://github.com/Ellfish/golf-hackers`, trunk-based; a commit (or a few) per milestone, message prefix `M0:` … `M7:`.
+Repo: `main` branch, origin `https://github.com/Ellfish/golf-hackers`, trunk-based; a commit (or a few) per milestone, message prefix `M0:` … `M8:`.
 
 Folder layout (lands with M0):
 
@@ -280,13 +280,37 @@ Full loop (RESULT → fly-back → READY, any-key skip), label/counter animation
 **Run & test:** complete loop on the target laptop **and** a phone; sustained 60fps; `npm run build` produces a working `dist/`.
 
 ### Backlog (post-M7, in rough priority order)
+
+**M8 — art lift (Phase 3):** a presentation-only pass over everything M0–M7 built; see §11. The numbered items below are feature backlog, green-lit individually.
+
 1. Club selection — driver / wedge / putter (the config is already a table)
 2. Hazards — water, bunkers, out-of-bounds
 3. A green with hole + flag, and scoring
 4. Sound
 5. Left-handed mirror, difficulty ramp (drift speed per shot), shot history
 
-## 11. Test plan
+## 11. Execution routing (multi-model workflow)
+
+How the work is distributed across models. Phase 1 also stays available as fallback/reviewer.
+
+| Phase | Model | Owns |
+|---|---|---|
+| 1 — plan & art | `opencode-go/glm-5.3` | PLAN.md + `docs/`, architecture changes, diff review of every milestone, debugging escalations, and the tricky math (§6 impact model, launch solver, crosshair dynamics) if Phase 2 stalls |
+| 2 — core build | `opencode-go/deepseek-v4.1-flash` | **M0–M7**, one milestone per session: all gameplay numbers come from `config.ts` (no magic numbers in code), no new dependencies beyond the M0 scaffold (Vite + TypeScript + Three.js), stop-and-ask instead of improvising |
+| 3 — polish & juice | `opencode-go/glm-5.3-flash` | **M8** (the art lift, below) + the presentation side of any green-lit backlog item: ball dimple & toon shading, trail and target-ring glow (in-material), club swing snap and impact punch, landing bounce/roll juice, ground fog falloff, baked vertex-colour AO (§3), lighting balance, vignette |
+
+**M8 — art lift** is Phase 3's milestone: a pure-presentation pass over everything M0–M7 built. No mechanics change and no `config.ts` key changes meaning — only how the existing game looks and feels on screen.
+
+Handoff rules:
+
+- Every executor gets **PLAN.md** as context — including §3 (art direction) and §8 (UI) for anything visual. If the art spec outgrows §3, Phase 1 spins it out into an `ART.md`; until then, §3 is the art bible. The milestone acceptance criteria (§10) and the commit history are the shared source of truth.
+- **Any change to a `config.ts` value must name the key(s) and their old → new values** — in the commit message and in the report back to the user. The game is tuned by these keys, and the user needs to know exactly which dials moved.
+- Phase 3 must **not** introduce a post-processing pipeline — effects stay in-material/CSS, the vignette stays a CSS overlay, and "AO" means baked vertex colour, never a screen-space pass.
+- Any perf regression (budgets in §12) or cross-module bug escalates back to the Phase 1 model.
+- Feel tuning — crosshair `inputForce` / `damping` / `driftStrength`, camera follow stiffness, `anim.clubSwingMs`, `anim.counterLerp` — is done by editing `config.ts` directly, not by model iteration.
+- If a backlog item is green-lit (club selection, hazards, green + hole + scoring): its **gameplay logic is Phase-2 work; its presentation and juice are Phase-3 work**.
+
+## 12. Test plan
 
 - **Per milestone:** the "Run & test" criteria above are the acceptance bar; don't start the next milestone with them failing.
 - **Determinism:** seeded RNG (`?seed=`) + forced zone (`?zone=`) make every outcome reproducible — a scripted sweep of all 8 labels runs in seconds.
@@ -295,7 +319,7 @@ Full loop (RESULT → fly-back → READY, any-key skip), label/counter animation
 - **Perf budget:** 60fps floor (vsync'd), average frame < 12 ms, draw calls < 60, triangles < 100k, `pixelRatio ≤ 1.5`, zero allocations in the hot loop (pooled trail/particles). If a device dips: auto-fallback to pixelRatio 1.0 and shorter trail.
 - **Manual edge sweep:** diagonal input, held key at swing start, resize mid-flight, blur mid-timer, rapid restarts, whiff, deliberate rim-camping (shank on purpose), ultra-wide and portrait viewports.
 
-## 12. Assumptions
+## 13. Assumptions
 
 - Right-handed golfer; camera behind the ball; hosel on the lower-left of the clubhead from that view; a `handedness` flag can mirror everything later.
 - Metres everywhere; 1 world unit = 1 m; ball at real scale (~43 mm) framed close so it reads as the target.
@@ -303,7 +327,7 @@ Full loop (RESULT → fly-back → READY, any-key skip), label/counter animation
 - Flat, effectively infinite green (repeating texture + fog); no out-of-bounds in v1.
 - English UI; no audio in v1.
 
-## 13. Decisions log & open questions
+## 14. Decisions log & open questions
 
 ### Decisions locked (2026-12-29)
 
@@ -330,7 +354,7 @@ Full loop (RESULT → fly-back → READY, any-key skip), label/counter animation
 18. **Difficulty:** fixed drift in v1 (config); ramping is backlog.
 19. **Colour-blind support:** labels are text as well as colour, which covers the basics; a full pass is backlog.
 
-## 14. References
+## 15. References
 
 - Original brief: [`PROMPT.md`](PROMPT.md) (verbatim)
 - Golf strike physics research + sources: [`docs/research.md`](docs/research.md)
