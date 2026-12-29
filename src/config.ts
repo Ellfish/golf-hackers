@@ -366,7 +366,9 @@ export interface OutcomeShapeConfig {
  * Outcome tables (PLAN §6.2) — locked by Phase 1 pre-M3. Severity domains:
  * 'good' runs sweet-spot edge → good-ring edge; graded regions (thin /
  * highFace / heel / toe) run good ring → band entry; bands (top / chunk /
- * slice / shank / hook) run band entry → rim; 'perfect' and 'miss' are flat.
+ * slice / shank / hook) run band entry → the next band's precedence cutoff —
+ * top ends at the miss threshold, slice at the shank threshold, while chunk,
+ * shank and hook run to the geometric rim; 'perfect' and 'miss' are flat.
  */
 export interface OutcomesConfig {
   perfect: OutcomeShapeConfig;

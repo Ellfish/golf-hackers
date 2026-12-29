@@ -54,7 +54,7 @@ READY ──any key/tap──▶ SWING ──timer expires──▶ IMPACT ─�
 - **IMPACT** — club face sweeps in (`anim.clubSwingMs`), outcome computed from the crosshair position sampled at expiry, rings flash the outcome colour, label pops. Whiff (MISS) plays the club passing over the ball.
 - **FLIGHT** — ball integrates the solved trajectory + lateral curve; trail follows; drone camera chases after `follow.delaySeconds`; counters count up (apex latches at its maximum, never animates back down).
 - **ROLL** — ground friction decelerates the ball; distance counter keeps counting; good/perfect shots roll longer.
-- **RESULT** — label + final numbers hold ~2.2s; any input skips.
+- **RESULT** — label + final numbers hold ~2.2s; any input skips. (The skip gesture needs a release-before-start or brief-blackout guard so one keypress can't both skip *and* start the next swing — M3's auto-expire outcome hold avoids this by construction; the guard lands with M4/M7.)
 - **FLY-BACK** — camera animates back to the tee framing (decision #4); ball re-teed at origin (decision #2); UI resets.
 - Tab blur/hide pauses everything; a swing in progress restarts on refocus.
 
@@ -132,7 +132,7 @@ Defaults for the 7-Iron (carry 160 m / apex 30 m); every number configurable; wi
 - **Low-face / leading-edge** contact launches **LOWER** — thin shots stay low and run. Extreme: the rim bands (TOP / MISS / CHUNK) per the brief.
 - **Chunk** (ground first): turf strips speed — steep pop-up landing well short; near-total chunks barely get airborne (severity-based shape, decision #5).
 
-**Severity domains (locked pre-M3 in `config.ts`'s `outcomes` block):** severity 0→1 smoothsteps within each region — **good** runs sweet-spot edge → good-ring edge; **graded regions** (thin / high-face / heel / toe) run good ring → band entry; **bands** (top / chunk / slice / shank / hook) run band entry → rim; **perfect** and **miss** are flat. Band boundaries are deliberate cliffs — a ground-first chunk is a qualitatively different strike, not merely a worse high-face one. Roll classes: long / medium / short / tiny / none (`outcomes.rollFrictionScale`).
+**Severity domains (locked pre-M3 in `config.ts`'s `outcomes` block):** severity 0→1 smoothsteps within each region — **good** runs sweet-spot edge → good-ring edge; **graded regions** (thin / high-face / heel / toe) run good ring → band entry; **bands** (top / chunk / slice / shank / hook) run band entry → the next band's precedence cutoff — **top** ends at the miss threshold, **slice** at the shank threshold, while chunk/shank/hook run to the geometric rim — so each band's `[worst]` value is actually reachable (M3 review ruling); **perfect** and **miss** are flat. Band boundaries are deliberate cliffs — a ground-first chunk is a qualitatively different strike, not merely a worse high-face one. Roll classes: long / medium / short / tiny / none (`outcomes.rollFrictionScale`).
 
 ### 6.3 From table to trajectory
 

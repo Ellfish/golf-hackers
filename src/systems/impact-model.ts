@@ -108,11 +108,14 @@ export function classifyOutcome(x: number, y: number): Outcome {
   } else if (x > shankR) {
     region = 'shank';
     label = 'SHANK';
-    severity = smoothstep01(progress(x, shankR, 1)); // band entry → rim
+    severity = smoothstep01(progress(x, shankR, 1)); // band entry → rim (nothing lies beyond the shank band)
   } else if (y > topR) {
     region = 'top';
     label = 'TOP';
-    severity = smoothstep01(progress(y, topR, 1));
+    // Band entry → the MISS threshold: severity 1.0 is the worst TOP reachable
+    // before MISS takes over (y > missR), so the table's worst values are exact
+    // at the precedence handover (M3 review ruling, PLAN §6.2).
+    severity = smoothstep01(progress(y, topR, missR));
   } else if (y < -chunkR) {
     region = 'chunk';
     label = 'CHUNK';
@@ -124,7 +127,9 @@ export function classifyOutcome(x: number, y: number): Outcome {
   } else if (x > sliceR) {
     region = 'slice';
     label = 'SLICE';
-    severity = smoothstep01(progress(x, sliceR, 1));
+    // Band entry → the SHANK threshold (SHANK takes over beyond it) — same
+    // ruling as the top band: severity 1.0 = worst SLICE actually reachable.
+    severity = smoothstep01(progress(x, sliceR, shankR));
   } else if (r <= perfectR) {
     // --- Rings (≤: an exact threshold resolves to the inner, milder zone) ---
     region = 'perfect';
