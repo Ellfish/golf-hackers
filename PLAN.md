@@ -77,6 +77,8 @@ p  += v · dt;  p  = clampToUnitCircle(p)      // crosshair stays inside the tar
 - **Random start:** uniform angle, radius in `[startRadiusMinPct, startRadiusMaxPct]` (40–80% default) — never dead centre, never on a rim.
 - **Timer bar:** centred under the ball's screen position; drains full→empty; pulses in the last ~0.5s (config).
 - **Only the final position matters** — crosshair speed is irrelevant to the outcome.
+- **Inelastic rim (M2, approved in review):** at the outer ring the outward radial velocity component is removed — reversing off the rim responds immediately instead of fighting stored momentum. Holding outward still parks the crosshair there (rim camping stays allowed, #16).
+- **Drag semantics (M2, approved in review):** finger speed maps to steering force — full at `input.dragFullForcePxPerSec` (900 px/s), one-pole smoothed; slow drags creep gently. Binary any-movement = full force is the one-dial alternative if live review prefers it.
 
 ## 6. Impact model — crosshair → shot (researched)
 
