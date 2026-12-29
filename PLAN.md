@@ -325,6 +325,8 @@ Full loop (RESULT → fly-back → READY, any-key skip — the skip shortens the
 - **Trees must stay cheap:** instanced low-poly, fog-culled — the §12 budget still applies (integrated GPUs).
 - **Routing (§11):** heightfield + terrain-aware landing/roll + green/hole scoring logic are **Phase 2** work; trees, sky, clouds, stripes, fringe/rough and green visuals are **Phase 3**. Likely a dedicated milestone after M8.
 
+**M9 — The Hole (green-lit 2026-12-30; sized by Phase 1):** built as **one Phase 3 session** — the heavy half is visuals, and the only mechanical addition is a **bounded hole-out detection**: a circle-test on the ball's resting/rolling position in the flow layer, a drop tween into the cup and a HOLED flourish, then the normal result → fly-back → re-tee flow. No sim changes (the terrain decision already removed heightfield physics). The cup sits at the perfect-shot resting point (184.90 m, lateral 0) so a dead-straight perfect strike can hole out; cup placement is config. **Full scoring (strokes/par/scorecard) stays backlog**, green-lit separately. The corridor stays exactly flat (y = 0, the physics plane) — all terrain relief lives outside it with smooth blends, per the terrain decision above.
+
 ## 11. Execution routing (multi-model workflow)
 
 How the work is distributed across models. Phase 1 also stays available as fallback/reviewer.
