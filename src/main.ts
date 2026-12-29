@@ -45,7 +45,10 @@ import './styles/debug.css';
  *       framing that fits the closed-form flight arc (systems/arc-preview.ts +
  *       camera.ts createCameraRig); READY cuts instantly back to the tee framing;
  *       MISS never re-aims; SWING is untouched. Debug overlay gains live CAM
- *       fov / az / el.
+ *       fov / az / el and the crosshair readout is labelled AIM. Also M4.5: the
+ *       four-arm reticle is replaced by the round glowing impact marker
+ *       (view/marker.ts, no tilt — setAim takes x/y only) and the sweet-spot
+ *       ring is no longer drawn (view/rings.ts).
  */
 
 // Render-loop constants — NOT gameplay tunables (those live in config.ts).
@@ -187,8 +190,8 @@ function boot(): void {
     setAimRigVisible: (visible: boolean): void => {
       stage.setAimRigVisible(visible);
     },
-    setReticleVisible: (visible: boolean): void => {
-      stage.setReticleVisible(visible);
+    setMarkerVisible: (visible: boolean): void => {
+      stage.setMarkerVisible(visible);
     },
     resetBall: (): void => {
       stage.resetBall();
@@ -344,8 +347,9 @@ function boot(): void {
     //    ROLL, stop → RESULT, hold elapsed → READY).
     transition(current.update(dt));
 
-    // 2. Sync the 3D aiming rig from the crosshair logic state.
-    stage.setAim(crosshair.x, crosshair.y, crosshair.tiltRadians);
+    // 2. Sync the 3D aiming rig from the crosshair logic state (M4.5: round impact
+    //    marker positioned by x/y only — no tilt, it has no orientation).
+    stage.setAim(crosshair.x, crosshair.y);
 
     // 3. Sync the 3D ball + blob shadow from the ball simulation.
     stage.setBall(sim.x, sim.y, sim.z);

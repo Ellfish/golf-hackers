@@ -2,46 +2,48 @@ import * as THREE from 'three';
 import { config } from '../config';
 import type { TrailBuffer } from '../systems/trail';
 import { createBall, type BallView } from './ball';
-import { createCrosshairView, type CrosshairView } from './crosshair';
 import { createGround } from './ground';
+import { createMarkerView, type MarkerView } from './marker';
 import { createRings, type RingsView } from './rings';
 import { createTrailView, type TrailView } from './trail';
 
 /**
- * Scene assembly (M1 + M2 + M4): the black-void stage — fog to black, the toon
- * lighting rig (hemisphere fill + one key light, no shadow maps), the striped
- * ground and the teed ball. M2 added the aiming rig: target rings + crosshair
- * sharing one billboarded group centred on the teed ball, rotated to the camera
- * every frame. M4 adds the ball-motion hooks (ball + blob-shadow pose, roll
- * spin, re-tee) and the trail ribbon, which reads the pooled `TrailBuffer` and
- * fades out over `anim.trail.fadeSeconds` once `freezeTrail()` is called at the
- * end of ROLL.
+ * Scene assembly (M1 + M2 + M4 + M4.5): the black-void stage — fog to black, the
+ * toon lighting rig (hemisphere fill + one key light, no shadow maps), the
+ * striped ground and the teed ball. M2 added the aiming rig: target rings +
+ * aiming marker sharing one billboarded group centred on the teed ball, rotated
+ * to the camera every frame. M4 added the ball-motion hooks (ball + blob-shadow
+ * pose, roll spin, re-tee) and the trail ribbon, which reads the pooled
+ * `TrailBuffer` and fades out over `anim.trail.fadeSeconds` once `freezeTrail()`
+ * is called at the end of ROLL. M4.5 replaces the four-arm reticle with the
+ * round glowing impact marker (view/marker.ts, which also advances its breathing
+ * pulse here) and stops drawing the sweet-spot ring (view/rings.ts).
  */
 
 export interface Stage {
   readonly scene: THREE.Scene;
   readonly ball: BallView;
   readonly rings: RingsView;
-  readonly crosshair: CrosshairView;
+  readonly marker: MarkerView;
   readonly trail: TrailView;
   /**
    * Per-frame view update hook (allocation-free): billboards the aiming rig to
-   * face the camera, advances the trail's post-stop fade and re-syncs the
-   * ribbon from the trail buffer.
+   * face the camera, advances the marker's breathing pulse, advances the trail's
+   * post-stop fade and re-syncs the ribbon from the trail buffer.
    */
   update(dt: number, camera: THREE.Camera): void;
   /**
-   * Moves the crosshair reticle: `x`, `y` in ring-radius units (+x right,
-   * +y up, already clamped to the unit circle) and `tiltRadians`.
+   * Moves the impact marker: `x`, `y` in ring-radius units (+x right, +y up,
+   * already clamped to the unit circle). Round orb — no tilt/orientation.
    */
-  setAim(x: number, y: number, tiltRadians: number): void;
+  setAim(x: number, y: number): void;
   /**
-   * Hides/reveals the whole aiming rig (target rings + halo + reticle). Hidden
-   * from swing expiry through FLIGHT / ROLL / RESULT, visible again in READY.
+   * Hides/reveals the whole aiming rig (target rings + halo + impact marker).
+   * Hidden from swing expiry through FLIGHT / ROLL / RESULT, visible again in READY.
    */
   setAimRigVisible(visible: boolean): void;
-  /** Hides/reveals only the crosshair reticle (the rings stay visible in READY; the reticle only shows while SWING). */
-  setReticleVisible(visible: boolean): void;
+  /** Hides/reveals only the impact marker (the rings stay visible in READY; the marker only shows while SWING). */
+  setMarkerVisible(visible: boolean): void;
   /** Places the ball centre (x, y, z) and moves/fades the blob shadow under it. */
   setBall(x: number, y: number, z: number): void;
   /** Rolls the ball's spin for ground velocity (vx, vz) over `dt` seconds. */
@@ -117,15 +119,15 @@ export function createStage(trailBuffer: TrailBuffer): Stage {
   const trail = createTrailView(trailBuffer);
   scene.add(trail.mesh);
 
-  // Aiming rig (M2): target rings + crosshair, concentric on the teed ball.
+  // Aiming rig (M2/M4.5): target rings + impact marker, concentric on the teed ball.
   // The rig's +Z faces the camera (update below), so children live in a flat
   // XY plane: +x right, +y up, distances in metres.
   const rings = createRings();
-  const crosshair = createCrosshairView(rings.radiusM);
+  const marker = createMarkerView(rings.radiusM);
   const aimRig = new THREE.Group();
   aimRig.name = 'aiming-rig';
   aimRig.position.set(0, ball.teeCentreY, 0);
-  aimRig.add(rings.mesh, crosshair.mesh);
+  aimRig.add(rings.mesh, marker.mesh);
   scene.add(aimRig);
 
   // Trail fade state: full opacity until the ball stops, then linear fade-out.
@@ -137,13 +139,14 @@ export function createStage(trailBuffer: TrailBuffer): Stage {
     scene,
     ball,
     rings,
-    crosshair,
+    marker,
     trail,
 
     update: (dt: number, camera: THREE.Camera): void => {
       // Billboard: same world orientation as the camera ⇒ the rings' local XY
       // plane is screen-parallel through the ball's centre.
       aimRig.quaternion.copy(camera.quaternion);
+      marker.update(dt); // M4.5: breathing pulse of the impact marker
 
       if (trailFading) {
         trailFade = fadeSeconds > 0 ? Math.max(0, trailFade - dt / fadeSeconds) : 0;
@@ -153,16 +156,16 @@ export function createStage(trailBuffer: TrailBuffer): Stage {
       trail.sync();
     },
 
-    setAim: (x: number, y: number, tiltRadians: number): void => {
-      crosshair.setPose(x, y, tiltRadians);
+    setAim: (x: number, y: number): void => {
+      marker.setPose(x, y);
     },
 
     setAimRigVisible: (visible: boolean): void => {
       aimRig.visible = visible;
     },
 
-    setReticleVisible: (visible: boolean): void => {
-      crosshair.mesh.visible = visible;
+    setMarkerVisible: (visible: boolean): void => {
+      marker.mesh.visible = visible;
     },
 
     setBall: (x: number, y: number, z: number): void => {

@@ -30,7 +30,7 @@ interface UiLog {
   states: string[];
   labels: { label: ShotLabel; color: string }[];
   aimRig: boolean[];
-  reticle: boolean[];
+  marker: boolean[];
 }
 
 interface Harness {
@@ -60,7 +60,7 @@ function fakeState(name: GameStateName): GameState {
 
 function makeHarness(seed = SEED): Harness {
   const crosshair = createCrosshair();
-  const log: UiLog = { states: [], labels: [], aimRig: [], reticle: [] };
+  const log: UiLog = { states: [], labels: [], aimRig: [], marker: [] };
   const flight = fakeState('FLIGHT');
   const result = fakeState('RESULT');
   const ready = fakeState('READY');
@@ -96,8 +96,8 @@ function makeHarness(seed = SEED): Harness {
     setAimRigVisible(visible: boolean): void {
       log.aimRig.push(visible);
     },
-    setReticleVisible(visible: boolean): void {
-      log.reticle.push(visible);
+    setMarkerVisible(visible: boolean): void {
+      log.marker.push(visible);
     },
   } as unknown as GameContext;
   const state = createSwingState(ctx, { ready: () => ready, flight: () => flight, result: () => result });

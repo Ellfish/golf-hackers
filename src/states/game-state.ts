@@ -47,10 +47,10 @@ export interface GameContext {
   readonly trail: TrailBuffer;
   /** Launch plan of the current/last flying shot (null in READY / SWING / MISS). */
   shot: LaunchParams | null;
-  /** Hides/reveals the whole aim rig (target rings + halo + reticle). Hidden from expiry through RESULT; visible in READY / SWING. */
+  /** Hides/reveals the whole aim rig (target rings + halo + impact marker). Hidden from expiry through RESULT; visible in READY / SWING. */
   setAimRigVisible(visible: boolean): void;
-  /** Hides/reveals only the crosshair reticle (hidden in READY, shown while SWING). */
-  setReticleVisible(visible: boolean): void;
+  /** Hides/reveals only the impact marker (M4.5: the round glowing orb; hidden in READY, shown while SWING). */
+  setMarkerVisible(visible: boolean): void;
   /** Re-tees the ball + blob shadow at the origin (READY). */
   resetBall(): void;
   /** Spins the ball for rolling ground velocity (vx, vz) over `dt` seconds (ROLL). */

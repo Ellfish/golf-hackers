@@ -47,8 +47,8 @@ export interface CrosshairState {
   readonly vy: number;
   /** Distance from the sweet spot, ring-radius units, 0…1. */
   readonly radius: number;
-  /** In-plane lean from lateral velocity, radians, Three rotation.z convention (CCW positive). */
-  readonly tiltRadians: number;
+  // (M4.5: the old `tiltRadians` lean getter is gone — the impact marker is a round
+  // orb with no orientation, and the `crosshair.tilt*` config keys were removed.)
 
   // --- M3: swing clock -----------------------------------------------------
   /** Fixed substeps executed since the current swing (re)started. */
@@ -94,7 +94,6 @@ export interface CrosshairState {
   requestEarlyFinish(): void;
 }
 
-const DEG_TO_RAD = Math.PI / 180;
 const TAU = Math.PI * 2;
 /** Number of layered sines per axis (PLAN §5: 3 sines per axis). */
 const DRIFT_LAYERS = 3;
@@ -106,13 +105,10 @@ const TICK_EPSILON = 1e-9;
 /** Creates the crosshair simulation state, resting dead centre with no swing armed. */
 export function createCrosshair(): CrosshairState {
   const { inputForce, damping, substepHz, driftStrength, driftFrequency, driftLayers, timerSeconds } = config.swing;
-  const { tiltDegPerRadiusPerSec, tiltMaxDeg } = config.crosshair;
 
   const h = 1 / Math.max(1, substepHz);
   /** exp(−damping · h), precomputed once: the per-substep velocity retention factor. */
   const dampFactor = Math.exp(-damping * h);
-  const tiltPerLateralSpeed = tiltDegPerRadiusPerSec * DEG_TO_RAD;
-  const tiltMaxRad = tiltMaxDeg * DEG_TO_RAD;
 
   // Drift layers (per axis): weight[k], and angular advance per substep for layer k.
   const w0 = driftLayers.weights[0];
@@ -165,13 +161,6 @@ export function createCrosshair(): CrosshairState {
     },
     get radius(): number {
       return Math.sqrt(x * x + y * y);
-    },
-    get tiltRadians(): number {
-      // Moving right (vx > 0) leans clockwise, i.e. negative rotation.z.
-      const lean = vx * tiltPerLateralSpeed;
-      if (lean > tiltMaxRad) return -tiltMaxRad;
-      if (lean < -tiltMaxRad) return tiltMaxRad;
-      return -lean;
     },
 
     get substeps(): number {

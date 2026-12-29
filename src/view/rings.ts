@@ -9,14 +9,18 @@ import { config, type RingStrokeConfig } from '../config';
  * One quad, one draw call: the fragment shader draws every ring analytically
  * (crisp at any resolution, no textures), all concentric on the teed ball:
  *   - outer edge ring at `rings.radiusMultiple` × ball radius (the hard target
- *     boundary the crosshair is clamped inside);
+ *     boundary the aiming marker is clamped inside);
  *   - the good zone is the ball's own silhouette (decision #6), so no inner ring
- *     contradicts it — only an optional faint halo just beyond the silhouette;
- *   - small sweet-spot ring at `zones.perfectRadiusPct`.
+ *     contradicts it — only an optional faint halo just beyond the silhouette.
  * Danger bands are deliberately NOT drawn (PLAN.md §10 M2).
  *
+ * M4.5: the sweet-spot ring is deliberately NOT drawn any more (PLAN §5 — the
+ * perfect zone is invisible, discoverable by reward only; `zones.perfectRadiusPct`
+ * still classifies PERFECT). The `rings.sweetSpot.*` config keys were removed.
+ *
  * `setFlash` is the M5 hook: ring colours blend toward an outcome colour at
- * impact. M2 never calls it, so `uFlashStrength` sits at 0.
+ * impact. It stays on the edge ring + halo; M2 never calls it, so
+ * `uFlashStrength` sits at 0.
  */
 
 export interface RingsView {
@@ -60,14 +64,6 @@ const FRAGMENT_SHADER = /* glsl */ `
   uniform float uHaloSigma;
   uniform float uHaloOpacity;
 
-  uniform vec3 uSweetColor;
-  uniform float uSweetRadius;
-  uniform float uSweetHalfW;
-  uniform float uSweetOpacity;
-  uniform float uSweetOutlineHalfW;
-  uniform vec3 uSweetOutlineColor;
-  uniform float uSweetOutlineOpacity;
-
   uniform vec3 uFlashColor;
   uniform float uFlashStrength;
 
@@ -103,10 +99,7 @@ const FRAGMENT_SHADER = /* glsl */ `
     over(pm, alpha, uEdgeOutlineColor, band(edgeDist, uEdgeOutlineHalfW, uEdgeOutlineOpacity, aa));
     over(pm, alpha, mix(uEdgeColor, uFlashColor, uFlashStrength), band(edgeDist, uEdgeHalfW, uEdgeOpacity, aa));
 
-    // 3. Sweet-spot ring: same outline-then-core language as the edge.
-    float sweetDist = abs(r - uSweetRadius);
-    over(pm, alpha, uSweetOutlineColor, band(sweetDist, uSweetOutlineHalfW, uSweetOutlineOpacity, aa));
-    over(pm, alpha, mix(uSweetColor, uFlashColor, uFlashStrength), band(sweetDist, uSweetHalfW, uSweetOpacity, aa));
+    // M4.5: the sweet-spot ring is deliberately not drawn (hidden perfect zone, PLAN §5).
 
     gl_FragColor = vec4(pm, alpha);
     #include <colorspace_fragment>
@@ -137,15 +130,13 @@ export function createRings(): RingsView {
   }
 
   const edge = strokeHalfWidths(ringsCfg.edge, invRadiusM);
-  const sweet = strokeHalfWidths(ringsCfg.sweetSpot, invRadiusM);
-  const sweetRadius = zones.perfectRadiusPct / 100;
   const haloRadius = ringsCfg.goodHalo.radiusPct / 100;
   const haloSigma = ringsCfg.goodHalo.widthM * invRadiusM / HALO_WIDTH_TO_SIGMA;
   const haloOpacity = ringsCfg.goodHalo.enabled ? ringsCfg.goodHalo.opacity : 0;
   const haloReach = haloOpacity > 0 ? haloRadius + haloSigma * 3 : 0;
 
-  // Quad half-extent (ring-radius units): just past the outermost ink, so AA never clips.
-  const quadHalf = Math.max(1 + edge.outline, sweetRadius + sweet.outline, haloReach) + QUAD_PADDING;
+  // Quad half-extent (ring-radius units): just past the outermost ink (edge ring or halo), so AA never clips.
+  const quadHalf = Math.max(1 + edge.outline, haloReach) + QUAD_PADDING;
 
   const uniforms = {
     uEdgeColor: { value: new THREE.Color(ringsCfg.edge.color) },
@@ -160,14 +151,6 @@ export function createRings(): RingsView {
     uHaloSigma: { value: Math.max(haloSigma, 1e-4) },
     uHaloOpacity: { value: THREE.MathUtils.clamp(haloOpacity, 0, 1) },
 
-    uSweetColor: { value: new THREE.Color(ringsCfg.sweetSpot.color) },
-    uSweetRadius: { value: sweetRadius },
-    uSweetHalfW: { value: sweet.core },
-    uSweetOpacity: { value: THREE.MathUtils.clamp(ringsCfg.sweetSpot.opacity, 0, 1) },
-    uSweetOutlineHalfW: { value: sweet.outline },
-    uSweetOutlineColor: { value: new THREE.Color(ringsCfg.sweetSpot.outlineColor) },
-    uSweetOutlineOpacity: { value: THREE.MathUtils.clamp(ringsCfg.sweetSpot.outlineOpacity, 0, 1) },
-
     uFlashColor: { value: new THREE.Color(0xffffff) },
     uFlashStrength: { value: 0 },
   };
@@ -178,7 +161,7 @@ export function createRings(): RingsView {
     fragmentShader: FRAGMENT_SHADER,
     uniforms,
     transparent: true,
-    depthTest: false, // the sweet-spot ring and the crosshair must read over the ball's near surface
+    depthTest: false, // the rings and the impact marker must read over the ball's near surface
     depthWrite: false,
     premultipliedAlpha: true, // shader outputs premultiplied colour (see `over`)
     fog: false,
@@ -188,7 +171,7 @@ export function createRings(): RingsView {
   const mesh = new THREE.Mesh(geometry, material);
   mesh.name = 'target-rings';
   mesh.scale.setScalar(radiusM); // geometry is in ring-radius units; the rig is in metres
-  mesh.renderOrder = 11; // above opaque stage + shadow, below the crosshair (12)
+  mesh.renderOrder = 11; // above opaque stage + shadow, below the impact marker (12)
   mesh.matrixAutoUpdate = false;
   mesh.updateMatrix();
 

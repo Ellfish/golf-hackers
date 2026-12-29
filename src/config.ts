@@ -111,7 +111,7 @@ export interface RingsConfig {
    * good zone stays exactly the ball's silhouette.
    */
   radiusMultiple: number;
-  /** Outer edge ring — the target boundary the crosshair is hard-clamped inside. */
+  /** Outer edge ring — the target boundary the aiming marker is hard-clamped inside. */
   edge: RingStrokeConfig;
   /** Faint confirmation halo just beyond the ball silhouette (decision #6: the ball edge IS the good zone). */
   goodHalo: {
@@ -126,34 +126,48 @@ export interface RingsConfig {
     /** Peak halo opacity, 0–1. */
     opacity: number;
   };
-  /** Small sweet-spot ring at the ball's centre (radius = `zones.perfectRadiusPct`). */
-  sweetSpot: RingStrokeConfig;
+  // M4.5: the sweet-spot ring is deliberately NOT drawn any more (PLAN §5 — the perfect zone is a
+  // hidden zone, discoverable by reward only; `zones.perfectRadiusPct` still classifies PERFECT).
+  // The old `rings.sweetSpot.*` keys were removed: widthM, color, opacity, outlineM, outlineColor, outlineOpacity.
 }
 
-/** Chunky steering reticle (PLAN.md §5, §8). All sizes in metres at the tee framing. */
-export interface CrosshairConfig {
-  /** Distance from the reticle centre to the tip of each arm, metres. */
-  reachM: number;
-  /** Half-thickness of each arm (capsule radius), metres. */
-  armHalfWidthM: number;
-  /** Clear gap between the centre dot and the nearest point of each arm, metres. */
-  gapM: number;
-  /** Radius of the centre dot, metres. */
-  dotRadiusM: number;
-  /** Black outline thickness around the whole reticle, metres. */
-  outlineM: number;
-  /** Fill colour (CSS hex, sRGB). */
-  fillColor: string;
-  /** Outline colour (CSS hex, sRGB). */
-  outlineColor: string;
-  /** Fill opacity, 0–1. */
-  fillOpacity: number;
-  /** Outline opacity, 0–1. */
-  outlineOpacity: number;
-  /** In-plane lean per unit of lateral velocity, degrees per ring-radius/s (tilts slightly with velocity, §8). */
-  tiltDegPerRadiusPerSec: number;
-  /** Maximum lean, degrees. */
-  tiltMaxDeg: number;
+/**
+ * Aiming marker (M4.5 redesign — replaces the M2 four-arm reticle and its velocity
+ * tilt with a round, glowing "impact marker": PLAN §5, §8). A white-hot core disc
+ * inside a soft radial glow that breathes gently; round, so it has no orientation
+ * and needs no tilt. All sizes are metres at the tee framing (converted to
+ * ring-radius units by the view, so they scale with the viewport like the ball).
+ */
+export interface MarkerConfig {
+  /** Radius of the white-hot core disc, metres. */
+  coreRadiusM: number;
+  /** Outer radius of the soft radial glow around the core, metres (also sizes the marker quad). */
+  glowRadiusM: number;
+  /**
+   * Glow colour (CSS hex, sRGB): red by default, distinct from SHANK's pink-red
+   * '#ff5c7a'. One-key alternative: the former sweet-spot orange '#ffb020' if red
+   * is not preferred after seeing it live.
+   */
+  color: string;
+  /**
+   * Core colour (CSS hex, sRGB) — white-hot, so every dark background the marker
+   * crosses reads: white core on the pastel-green field and the black void, and the
+   * white core reads on the white ball too (the glow tints the ball around it, and
+   * the white core keeps the marker legible for red-green colour-blind players).
+   */
+  coreColor: string;
+  /** Opacity of the white-hot core, 0–1. */
+  coreOpacity: number;
+  /** Peak opacity of the glow (at the centre; it falls off radially to 0 at `glowRadiusM`), 0–1. */
+  glowOpacity: number;
+  /** Breathing-pulse rate, Hz (full cycles per second; 0 = steady glow). */
+  pulseHz: number;
+  /**
+   * Breathing-pulse amplitude, 0–1: fraction by which the glow radius, the glow
+   * brightness (× 0.6) and the core radius (× 0.6) swell and ebb around their
+   * configured values (0 = no pulse). Free-running sin clock advanced by dt.
+   */
+  pulseAmplitude: number;
 }
 
 /** Relative-drag pointer steering (decision #3). */
@@ -464,7 +478,8 @@ export interface GameConfig {
   zones: ZonesConfig;
   rings: RingsConfig;
   swing: SwingConfig;
-  crosshair: CrosshairConfig;
+  /** Aiming marker look (M4.5 — replaces the M2 `crosshair` view block; the steering sim stays systems/crosshair.ts). */
+  marker: MarkerConfig;
   input: InputConfig;
   camera: CameraConfig;
   anim: AnimConfig;
@@ -523,14 +538,9 @@ export const config: GameConfig = {
       color: '#ffffff', // chosen default
       opacity: 0.3, // chosen default: very faint — the ball edge is the real good-zone marker
     },
-    sweetSpot: {
-      widthM: 0.0011, // chosen default: ~2.5 px gold core, ≈ half of zones.perfectRadiusPct's 10.6 px radius
-      color: '#ffb020', // chosen default: warm gold accent — reads as "aim here" and contrasts with the white ball
-      opacity: 1.0, // chosen default
-      outlineM: 0.00045, // chosen default: ~1 px dark ink outline for contrast on the white ball
-      outlineColor: '#1b1206', // chosen default: warm near-black ink
-      outlineOpacity: 0.8, // chosen default
-    },
+    // M4.5: `sweetSpot` REMOVED — the sweet-spot ring is no longer drawn (hidden perfect zone, PLAN §5).
+    // Removed keys: rings.sweetSpot.widthM (0.0011), .color ('#ffb020'), .opacity (1.0),
+    // .outlineM (0.00045), .outlineColor ('#1b1206'), .outlineOpacity (0.8).
   },
 
   swing: {
@@ -551,18 +561,19 @@ export const config: GameConfig = {
     startRadiusMaxPct: 80.0, // PLAN default (§6.1)
   },
 
-  crosshair: {
-    reachM: 0.0074, // chosen default: arm tips ~16.5 px from centre at 1280×800 (reticle ≈ 36 px across incl. outline)
-    armHalfWidthM: 0.00105, // chosen default: ~4.7 px thick fill arms (7 px incl. both outline edges)
-    gapM: 0.0026, // chosen default: clear ~1 px gap between the dot outline and the arm outlines (not a merged blob)
-    dotRadiusM: 0.001, // chosen default: ~2.2 px radius centre dot (4.5 px diameter)
-    outlineM: 0.00055, // chosen default: ~1.2 px black outline around every part of the reticle
-    fillColor: '#ffffff', // chosen default: white reticle, black outline reads on ball, field and void
-    outlineColor: '#05080c', // chosen default: near-black ink
-    fillOpacity: 0.98, // chosen default
-    outlineOpacity: 0.92, // chosen default
-    tiltDegPerRadiusPerSec: 9.0, // chosen default: ~11° lean at terminal lateral speed (2.5 / 2.0 = 1.25 radii/s)
-    tiltMaxDeg: 14.0, // chosen default: cap on the lean so the reticle never spins
+  // M4.5 redesign: the M2 chunky four-arm reticle + velocity tilt are REPLACED by the round glowing
+  // impact marker. Removed `crosshair.*` keys (old values): reachM (0.0074), armHalfWidthM (0.00105),
+  // gapM (0.0026), dotRadiusM (0.001), outlineM (0.00055), fillColor ('#ffffff'), fillOpacity (0.98),
+  // outlineColor ('#05080c'), outlineOpacity (0.92), tiltDegPerRadiusPerSec (9.0), tiltMaxDeg (14.0).
+  marker: {
+    coreRadiusM: 0.0016, // chosen default: ~3.5 px radius white-hot core at 1280×800 (7 px across)
+    glowRadiusM: 0.0095, // chosen default: ~21 px glow radius at 1280×800 (~42 px across) — solid red inner glow + soft fade, well inside the ball's 48 px silhouette
+    color: '#ff4438', // M4.5 chosen default: red glow, distinct from SHANK's pink-red '#ff5c7a'; '#ffb020' (former sweet-spot orange) is the one-key alternative
+    coreColor: '#ffffff', // M4.5 chosen default: white-hot core — reads on the white ball, the pastel-green field and the black void
+    coreOpacity: 1.0, // chosen default: solid white-hot centre
+    glowOpacity: 0.95, // chosen default: glow opacity of the saturated inner glow (full out to 42% of the pulsing radius, then fading smoothly to 0 at glowRadiusM)
+    pulseHz: 0.8, // chosen default: gentle breath every 1.25 s (≈2.8 cycles in the 3.5 s swing timer)
+    pulseAmplitude: 0.15, // chosen default: glow radius ±15%, glow brightness ±9%, core radius ±9% — subtle, still visible in motion
   },
 
   input: {

@@ -7,8 +7,9 @@ import type { GameContext, GameState } from './game-state';
  * M4 reset (instant, camera stays static): the ball is re-teed at the origin,
  * the blob shadow is restored, the flight/roll simulation returns to idle, the
  * trail is emptied, the distance + apex counters are zeroed and hidden, the shot
- * label is hidden, the target rings re-appear around the teed ball and the
- * reticle stays hidden until a swing starts (M2/M3 look). The last outcome stays
+ * label is hidden, the target rings (edge ring + good-zone halo; the sweet-spot
+ * ring was removed in M4.5) re-appear around the teed ball and the impact marker
+ * stays hidden until a swing starts (M2/M3/M4.5 look). The last outcome stays
  * in `ctx.outcome` for the debug overlay (M3 behaviour). M4.5 interim: READY also
  * cuts the camera straight back to the tee framing (`ctx.cutCameraToTee()`),
  * undoing the FLIGHT arc-preview re-aim (M6 replaces this with an animated return).
@@ -36,7 +37,7 @@ export function createReadyState(ctx: GameContext, getSwingState: () => GameStat
       ctx.ui.setSteering(0, 0);
       ctx.ui.resetCounters();
       ctx.setAimRigVisible(true); // rings re-appear at READY
-      ctx.setReticleVisible(false); // the reticle only shows while the timer runs
+      ctx.setMarkerVisible(false); // the impact marker only shows while the timer runs
       ctx.sim.resetIdle();
       ctx.shot = null;
       ctx.resetBall();

@@ -9,7 +9,7 @@ import type { GameContext, GameState, GestureKind } from './game-state';
  * layered-sine noise and is herded by input for `swing.timerSeconds`; there is
  * no early lock-in (open item #7) — the timer always runs out. On expiry the
  * crosshair position is classified (systems/impact-model.ts), the colour-coded
- * shot label pops and the aim rig (rings + reticle) hides. Then:
+ * shot label pops and the aim rig (rings + impact marker) hides. Then:
  *   - any flying outcome → FLIGHT (M4: launch solver → ball flight → trail);
  *   - MISS (whiff)       → RESULT directly: no flight at all, the ball stays on
  *     the tee, counters read 0 (open item #15; the whiff animation is M5).
@@ -98,7 +98,7 @@ export function createSwingState(ctx: GameContext, next: SwingNext): SwingState 
     ctx.ui.setSteering(0, 0);
     // The label pops here and stays through FLIGHT / ROLL / RESULT (hidden at READY).
     ctx.ui.showOutcome(outcome.label, config.ui.labelColors[outcome.label]);
-    // Timer bar + rings + reticle all disappear the moment the timer dies
+    // Timer bar + rings + impact marker all disappear the moment the timer dies
     // (they stay hidden through FLIGHT / ROLL / RESULT and the rings re-appear at READY).
     ctx.setAimRigVisible(false);
 
@@ -119,7 +119,7 @@ export function createSwingState(ctx: GameContext, next: SwingNext): SwingState 
       spawn();
 
       ctx.setAimRigVisible(true);
-      ctx.setReticleVisible(true);
+      ctx.setMarkerVisible(true);
       ctx.ui.hideOutcome();
       ctx.ui.setState('swing');
       ctx.ui.updateTimerBar(1, false);
