@@ -30,6 +30,7 @@ All values are **% of the target-ring radius**, one decimal (PLAN.md §6.1). Rin
 | Key | Units | Default | What it does |
 |---|---|---|---|
 | `perfectRadiusPct` | % ring radius | `8.0` | Sweet spot: `r ≤ 8.0%` ⇒ **PERFECT**. Deliberately not drawn (hidden zone, discoverable by reward only). |
+| `trueCentrePct` | % ring radius | `1.0` | Dead-straight zone (M7.5): `r ≤ 1.0%` gets zero start-direction scatter and draws no scatter uniform — the only deterministic flying shots. Must stay below `perfectRadiusPct` (a perfect shot outside the true centre still scatters — its carry/apex stay deterministic). |
 | `goodRadiusPct` | % ring radius | `36.4` | Good ring: `r ≤ 36.4%` ⇒ **GOOD**. Equals the ball silhouette at `rings.radiusMultiple = 2.75` (keep `= 100 / radiusMultiple`). |
 | `topBandPct` | % ring radius | `70.0` | Thin/top band: `y > 70%` ⇒ **TOP**. |
 | `missBandPct` | % ring radius | `92.0` | Whiff band: `y > 92%` ⇒ **MISS** (no flight, 0 m). |
@@ -299,11 +300,18 @@ Fixed tee position, one eased re-aim at FLIGHT enter to frame the whole closed-f
 | `gravity` | m/s² | `9.81` | Gravity used by the launch solver and the fixed-substep integration. |
 | `curveAccelPerRadius` | m/s² per unit severity | `4.0` | Lateral in-flight acceleration at curve severity 1 (the outcome tables' `curve` pair × severity scales it; ≈ 46 m of bend at full severity on a 7-iron flight). |
 | `mistakeNoisePct` | % | `2` | ± random variance on carry and apex for non-PERFECT shots (PERFECT is deterministic). |
+| `angleScatterMaxDeg` | degrees | `3.0` | Maximum M7.5 start-direction scatter at the rim (`r = 1`). Signed offset uniform in ±this, scaled linearly from 0 at `zones.trueCentrePct` (≈ ±1.07° at the good-ring edge `r = 36.4%`, ≈ ±2.8 m lateral at 150 m). |
 | `substepHz` | Hz | `120` | Fixed flight/roll integration substep rate (same determinism pattern as `swing.substepHz`). |
 | `minCarryM` | m | `1` | Minimum solved carry — clamps degenerate outcomes (dribbles, tops) so the solver can never produce NaN. |
 | `minApexM` | m | `0.2` | Minimum solved apex — same degenerate clamp. |
 
 The launch vector is solved from a vacuum parabola with pinned carry: `v_y = √(2·g·A)`, `T = (v_y + √(v_y² + 2·g·h_tee)) / g`, `v_h = √(max(0, C² − (½·a·T²)²)) / T` — the touchdown distance equals the carry `C` even with lateral curve.
+
+**Angle scatter (M7.5):** every flying shot outside the true centre draws one extra uniform `u` (RNG draw **[10]**, after carry/apex noise) and adds
+
+`scatterDeg = (2u − 1) · physics.angleScatterMaxDeg · clamp01((r − r_tc) / (1 − r_tc))`
+
+to the outcome table's `startDirDeg` (signed — either side), where `r = hypot(x, y)` is the final crosshair distance in ring-radius units and `r_tc = zones.trueCentrePct / 100`. Zero at/below the true centre (no draw), linear to ±`angleScatterMaxDeg` at the rim, applied on top of mishit table directions too; PERFECT keeps deterministic carry/apex, and MISS never flies.
 
 ## 11. Outcome tables & severity — `outcomes`
 
@@ -317,7 +325,7 @@ One entry per outcome region (PLAN.md §6.2). Percentages scale the active club'
 |---|---|---|---|
 | `…carryPct` | % of club max carry | pair | Carry at severity 0 → 1. |
 | `…apexPct` | % of club max apex | pair | Apex at severity 0 → 1. |
-| `…startDirDeg` | degrees | pair | Start direction, negative = left of downrange. For `top` / `chunk` it is a magnitude cap — the sign follows x. |
+| `…startDirDeg` | degrees | pair | Start direction, negative = left of downrange. For `top` / `chunk` it is a magnitude cap — the sign follows x. The M7.5 angle scatter (§10) is added on top. |
 | `…curve` | severity 0–1 | pair | In-flight curve magnitude at severity 0 → 1 (× `physics.curveAccelPerRadius` gives m/s²). |
 | `…curveDir` | −1 / 0 / +1 | `0`, `1`, `-1` | Curve side: −1 left (toe/hook), 0 none, +1 right (heel/slice/shank). |
 | `…roll` | roll class | — | `'long' \| 'medium' \| 'short' \| 'tiny' \| 'none'` — see §12. |
@@ -415,8 +423,8 @@ Layout, sizes and CSS animation timings live in `src/styles/`; these are the tun
 
 | Param | Effect |
 |---|---|
-| `?debug=1` (`?debug=true`) | Diagnostics HUD: FPS, frame ms, draw calls, triangles, live pixel ratio (`PXR`, `fb` after fallback), aim x/y + r + start, phase, timer, zone, label, table carry/apex, live ball distance/apex/lateral, camera fov / distance / azimuth / elevation, fog near/far, ball scale. Camera probes refresh every frame; the rest at `render.debugSampleSeconds`. |
-| `?seed=n` | Deterministic RNG seed (safe integer): same random crosshair start, drift phases and launch-noise draws as the same `n` after a reload. |
+| `?debug=1` (`?debug=true`) | Diagnostics HUD: FPS, frame ms, draw calls, triangles, live pixel ratio (`PXR`, `fb` after fallback), aim x/y + r + start, phase, timer, zone, label, table carry/apex, applied angle scatter (`SCAT ±deg`, M7.5), live ball distance/apex/lateral, camera fov / distance / azimuth / elevation, fog near/far, ball scale. Camera probes refresh every frame; the rest at `render.debugSampleSeconds`. |
+| `?seed=n` | Deterministic RNG seed (safe integer): same random crosshair start, drift phases and launch draws (carry/apex noise + angle scatter) as the same `n` after a reload. |
 | `?zone=name` | Force the final crosshair position to a fixture so the outcome is deterministic: `perfect`, `good`, `thin`, `top`, `miss`, `highface`, `chunk`, `heel`, `slice`, `shank`, `toe`, `hook`. |
 | `?arc=1` (`?arc=true`) | Force the arc debug view on for the session (same as `camera.arcPreview.enabled: true`). |
 

@@ -9,7 +9,10 @@
  *   axes) — drawn at swing start in states/swing.ts;
  *   [8] carry noise, [9] apex noise — drawn at launch in systems/ballistics.ts,
  *   ONLY for flying non-PERFECT shots (PERFECT is deterministic; MISS never
- *   leaves the tee).
+ *   leaves the tee);
+ *   [10] angle scatter (M7.5) — drawn at launch in systems/ballistics.ts, ONLY
+ *   for flying shots outside the true centre (r > zones.trueCentrePct / 100;
+ *   a dead-centre shot draws nothing and stays deterministic, MISS never flies).
  * Every swing draws from the same stream, so:
  *   - reloading with the same `?seed=n` reproduces the first swing (and every
  *     later swing) exactly;

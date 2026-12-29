@@ -17,7 +17,15 @@ import type { TrailBuffer } from './trail';
  *      session RNG (see the fixed draw order below) and scales
  *        carryNoise = 1 + (2u₁ − 1) · mistakeNoisePct / 100
  *        apexNoise  = 1 + (2u₂ − 1) · mistakeNoisePct / 100
- *      PERFECT and MISS draw nothing (PERFECT is deterministic; MISS never flies).
+ *      PERFECT and MISS draw nothing for noise (PERFECT keeps deterministic
+ *      carry/apex; MISS never flies).
+ *   3b. Angle scatter (M7.5, PLAN §6.3): every flying shot OUTSIDE the true
+ *      centre r > r_tc (r = hypot(x, y) in ring-radius units, r_tc =
+ *      zones.trueCentrePct / 100) draws ONE uniform u₃ and adds
+ *        scatterDeg = (2u₃ − 1) · angleScatterMaxDeg · clamp01((r − r_tc) / (1 − r_tc))
+ *      degrees to the start direction (signed: either side; zero at r = r_tc,
+ *      max at the rim r = 1). r ≤ r_tc and MISS draw nothing — a dead-centre
+ *      shot is fully deterministic. PERFECT keeps deterministic carry/apex.
  *   4. Degenerate clamps (open item #18, applied AFTER noise):
  *        C = max(minCarryM, tableCarryM · carryNoise)
  *        A = max(minApexM,  tableApexM  · apexNoise)
@@ -29,7 +37,8 @@ import type { TrailBuffer } from './trail';
  *   6. Start direction = lerp(pair[0], pair[1], severity) degrees, negative =
  *      left of downrange (−X), positive = right (+X). For `top` and `chunk` the
  *      table value is a magnitude cap: the sign of the crosshair x is applied
- *      (0 when x = 0).
+ *      (0 when x = 0). The M7.5 scatter offset (3b) is then added: startDirDeg
+ *      = table direction + scatterDeg.
  *   7. Curve: curveMag = clamp01(lerp(curve[0], curve[1], severity));
  *      curveSeverity = clamp(curveDir · curveMag, −1, 1); lateral acceleration
  *      a = curveAccelPerRadius · curveSeverity along the horizontal axis
@@ -46,7 +55,9 @@ import type { TrailBuffer } from './trail';
  *   [2..7]  six drift phases x0 x1 x2 y0 y1 y2 (states/swing.ts spawn)
  *   [8]     carry noise uniform u₁         (here, at launch — only if flying & not PERFECT)
  *   [9]     apex noise uniform u₂          (here, at launch — only if flying & not PERFECT)
- * The next swing's [0] continues the stream after these. MISS draws nothing.
+ *   [10]    angle scatter uniform u₃       (here, at launch — only if flying & r > trueCentre, r = √(x²+y²))
+ * The next swing's [0] continues the stream after these. MISS draws nothing;
+ * a flying shot at/below the true centre draws no scatter uniform [10].
  *
  * --- Flight + roll simulation (fixed substeps) ------------------------------
  * Fixed substep h = 1 / physics.substepHz with a frame-time accumulator (the
@@ -102,7 +113,9 @@ export interface LaunchParams {
   /** Target carry / apex after noise and the open-item-#18 clamps, metres. */
   readonly carryM: number;
   readonly apexM: number;
-  /** Signed start direction, degrees (negative = left of downrange, positive = right). */
+  /** Applied angle-scatter offset (M7.5), degrees, signed (0 for dead centre / MISS). */
+  readonly scatterDeg: number;
+  /** Signed start direction, degrees (negative = left of downrange, positive = right): table value + scatterDeg. */
   readonly startDirDeg: number;
   /** Signed in-flight curve severity, −1…+1 (negative = curves left, positive = curves right). */
   readonly curveSeverity: number;
@@ -161,12 +174,14 @@ function flightTimeForApex(apexM: number): number {
 }
 
 /**
- * Solves the launch vector for a classified outcome at crosshair position `x`
- * (ring-radius units; only its sign is used, for the top/chunk start-direction
- * magnitude cap). Draws two uniforms from `rng` for flying non-PERFECT shots —
- * see the module comment for the fixed draw order.
+ * Solves the launch vector for a classified outcome at crosshair position (x, y)
+ * (ring-radius units). `x` signs the top/chunk start-direction magnitude cap;
+ * (x, y) give the distance r = hypot(x, y) from the centre for the M7.5 angle
+ * scatter. Draws from `rng`: [8] carry noise + [9] apex noise for flying
+ * non-PERFECT shots, then [10] angle scatter for every flying shot with
+ * r > zones.trueCentrePct / 100 — see the module comment for the fixed draw order.
  */
-export function solveLaunch(outcome: Outcome, x: number, rng: Rng): LaunchParams {
+export function solveLaunch(outcome: Outcome, x: number, y: number, rng: Rng): LaunchParams {
   const physics = config.physics;
   const shape = config.outcomes[outcome.region];
   const hasFlight = outcome.region !== 'miss';
@@ -184,6 +199,17 @@ export function solveLaunch(outcome: Outcome, x: number, rng: Rng): LaunchParams
     apexNoise = 1 + (rng() * 2 - 1) * amp;
   }
 
+  // --- Angle scatter (M7.5): draw [10], flying shots outside the true centre -
+  // Linear falloff from the true centre (zero) to the rim r = 1 (angleScatterMaxDeg).
+  // Dead-centre shots (r ≤ trueCentre) and MISS draw nothing and stay deterministic.
+  const r = Math.hypot(x, y);
+  const trueCentre = clamp01(config.zones.trueCentrePct / 100);
+  let scatterDeg = 0;
+  if (hasFlight && r > trueCentre && trueCentre < 1) {
+    const magnitudeDeg = physics.angleScatterMaxDeg * clamp01((r - trueCentre) / (1 - trueCentre));
+    scatterDeg = (rng() * 2 - 1) * magnitudeDeg;
+  }
+
   // --- Open item #18: degenerate clamps (after noise) ------------------------
   const carryM = hasFlight ? Math.max(physics.minCarryM, tableCarryM * carryNoise) : 0;
   const apexM = hasFlight ? Math.max(physics.minApexM, tableApexM * apexNoise) : 0;
@@ -193,6 +219,7 @@ export function solveLaunch(outcome: Outcome, x: number, rng: Rng): LaunchParams
   if (outcome.region === 'top' || outcome.region === 'chunk') {
     startDirDeg = x < 0 ? -startDirDeg : x > 0 ? startDirDeg : 0;
   }
+  startDirDeg += scatterDeg; // M7.5 angle scatter (0 at/below the true centre)
 
   // --- In-flight curve: bounded by the unit severity domain ------------------
   const curveMagnitude = clamp01(lerp(shape.curve[0], shape.curve[1], severity));
@@ -215,6 +242,7 @@ export function solveLaunch(outcome: Outcome, x: number, rng: Rng): LaunchParams
       apexNoise,
       carryM: 0,
       apexM: 0,
+      scatterDeg: 0,
       startDirDeg: 0,
       curveSeverity: 0,
       lateralAccel: 0,
@@ -255,6 +283,7 @@ export function solveLaunch(outcome: Outcome, x: number, rng: Rng): LaunchParams
     apexNoise,
     carryM,
     apexM,
+    scatterDeg,
     startDirDeg,
     curveSeverity,
     lateralAccel,

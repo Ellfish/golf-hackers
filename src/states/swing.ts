@@ -71,7 +71,8 @@ export function createSwingState(ctx: GameContext, next: SwingNext): SwingState 
    * FIXED and documented — changing it changes every `?seed=` reproduction:
    *   [0] start angle, [1] start radius, [2..7] drift phases x0,x1,x2,y0,y1,y2.
    * The launch noise draws ([8], [9] — systems/ballistics.ts) happen later, at
-   * swing expiry, and only for flying non-PERFECT shots.
+   * swing expiry, and only for flying non-PERFECT shots; the angle-scatter draw
+   * ([10], same file) follows for any flying shot outside the true centre.
    */
   const spawn = (): void => {
     const { startRadiusMinPct, startRadiusMaxPct } = config.swing;

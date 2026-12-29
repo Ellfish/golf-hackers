@@ -25,8 +25,11 @@ function clamp01(v: number): number {
   return v < 0 ? 0 : v > 1 ? 1 : v;
 }
 
-/** Independent PLAN §6.3 solver: outcome + crosshair x + the two noise factors → expected launch. */
-function expectedLaunch(outcome: Outcome, x: number, carryNoise = 1, apexNoise = 1) {
+/**
+ * Independent PLAN §6.3 solver: outcome + crosshair (x, y) + the two noise
+ * factors + the signed M7.5 angle-scatter offset → expected launch.
+ */
+function expectedLaunch(outcome: Outcome, x: number, y: number, carryNoise = 1, apexNoise = 1, scatterDeg = 0) {
   const g = physics.gravity;
   const shape = config.outcomes[outcome.region];
   const s = clamp01(outcome.severity);
@@ -34,6 +37,7 @@ function expectedLaunch(outcome: Outcome, x: number, carryNoise = 1, apexNoise =
   const A = Math.max(physics.minApexM, outcome.apexM * apexNoise);
   let dir = shape.startDirDeg[0] + (shape.startDirDeg[1] - shape.startDirDeg[0]) * s;
   if (outcome.region === 'top' || outcome.region === 'chunk') dir = x < 0 ? -dir : x > 0 ? dir : 0;
+  dir += scatterDeg; // M7.5 angle scatter (signed offset added to the table start direction)
   const curve = Math.max(-1, Math.min(1, shape.curveDir * (shape.curve[0] + (shape.curve[1] - shape.curve[0]) * s)));
   // Pinned solver (M4 review ruling): v_y from the apex, flight time from the
   // tee clearance, horizontal speed solved so the touchdown distance equals C
@@ -78,7 +82,7 @@ test('every ?zone= fixture matches the independently computed launch vector', ()
   for (const fixture of zoneFixtures) {
     const outcome = classifyOutcome(fixture.x, fixture.y);
     const rng: Rng = fixture.region === 'perfect' || fixture.region === 'miss' ? throwingRng : NOISE_RNG;
-    const plan = solveLaunch(outcome, fixture.x, rng);
+    const plan = solveLaunch(outcome, fixture.x, fixture.y, rng);
 
     if (fixture.region === 'miss') {
       assert.equal(plan.hasFlight, false, 'MISS never flies');
@@ -95,7 +99,7 @@ test('every ?zone= fixture matches the independently computed launch vector', ()
       continue;
     }
 
-    const exp = expectedLaunch(outcome, fixture.x);
+    const exp = expectedLaunch(outcome, fixture.x, fixture.y);
     assert.equal(plan.hasFlight, true, `${fixture.name}: flies`);
     assert.equal(plan.region, fixture.region);
     assert.equal(plan.rollClass, exp.rollClass);
@@ -127,44 +131,44 @@ test('start direction: table lerp with severity; top/chunk magnitude cap signed 
   const top = classifyOutcome(0.3, 0.81);
   assert.equal(top.region, 'top');
   close(top.severity, 0.5, 1e-12);
-  close(solveLaunch(top, 0.3, NOISE_RNG).startDirDeg, 1.5);
-  close(solveLaunch(top, -0.3, NOISE_RNG).startDirDeg, -1.5);
-  assert.equal(solveLaunch(top, 0, NOISE_RNG).startDirDeg, 0);
+  close(solveLaunch(top, 0.3, 0.81, NOISE_RNG).startDirDeg, 1.5);
+  close(solveLaunch(top, -0.3, 0.81, NOISE_RNG).startDirDeg, -1.5);
+  assert.equal(solveLaunch(top, 0, 0.81, NOISE_RNG).startDirDeg, 0);
 
   // Chunk band: at y = −0.925 (raw 0.5 ⇒ smoothstep 0.5) the cap is 1.5°.
   const chunk = classifyOutcome(-0.2, -0.925);
   assert.equal(chunk.region, 'chunk');
   close(chunk.severity, 0.5, 1e-12);
-  close(solveLaunch(chunk, -0.2, NOISE_RNG).startDirDeg, -1.5);
-  close(solveLaunch(chunk, 0.2, NOISE_RNG).startDirDeg, 1.5);
-  assert.equal(solveLaunch(chunk, 0, NOISE_RNG).startDirDeg, 0);
+  close(solveLaunch(chunk, -0.2, -0.925, NOISE_RNG).startDirDeg, -1.5);
+  close(solveLaunch(chunk, 0.2, -0.925, NOISE_RNG).startDirDeg, 1.5);
+  assert.equal(solveLaunch(chunk, 0, -0.925, NOISE_RNG).startDirDeg, 0);
 
   // Slice / hook are signed table entries: slice starts LEFT (−5→−10°), hook RIGHT (+5→+10°).
-  const slice = solveLaunch(classifyOutcome(0.75, 0), 0.75, NOISE_RNG);
+  const slice = solveLaunch(classifyOutcome(0.75, 0), 0.75, 0, NOISE_RNG);
   assert.ok(slice.startDirDeg < -5 && slice.startDirDeg > -10, 'slice starts left');
-  const hook = solveLaunch(classifyOutcome(-0.75, 0), -0.75, NOISE_RNG);
+  const hook = solveLaunch(classifyOutcome(-0.75, 0), -0.75, 0, NOISE_RNG);
   assert.ok(hook.startDirDeg > 5 && hook.startDirDeg < 10, 'hook starts right');
   // Heel starts left of centre (0 → −8°) and curves right; toe mirrors it.
-  const heel = solveLaunch(classifyOutcome(0.5, 0), 0.5, NOISE_RNG);
+  const heel = solveLaunch(classifyOutcome(0.5, 0), 0.5, 0, NOISE_RNG);
   assert.ok(heel.startDirDeg < 0 && heel.startDirDeg > -8 && heel.lateralAccel > 0);
-  const toe = solveLaunch(classifyOutcome(-0.5, 0), -0.5, NOISE_RNG);
+  const toe = solveLaunch(classifyOutcome(-0.5, 0), -0.5, 0, NOISE_RNG);
   assert.ok(toe.startDirDeg > 0 && toe.startDirDeg < 8 && toe.lateralAccel < 0);
   // Shank: hard right (25→35°), low.
-  const shank = solveLaunch(classifyOutcome(0.93, 0), 0.93, NOISE_RNG);
+  const shank = solveLaunch(classifyOutcome(0.93, 0), 0.93, 0, NOISE_RNG);
   assert.ok(shank.startDirDeg > 25 && shank.startDirDeg < 35);
   assert.ok(shank.vx > 0, 'shank launches to the right (+X)');
 });
 
 test('lateral curve is bounded to the unit severity domain', () => {
   // Unit test 1: sign flips with curveDir, magnitude = curveAccelPerRadius × severity.
-  const heel = solveLaunch(classifyOutcome(0.5, 0), 0.5, NOISE_RNG);
+  const heel = solveLaunch(classifyOutcome(0.5, 0), 0.5, 0, NOISE_RNG);
   assert.ok(heel.curveSeverity > 0 && heel.curveSeverity <= 1);
-  const slice = solveLaunch(classifyOutcome(0.75, 0), 0.75, NOISE_RNG);
+  const slice = solveLaunch(classifyOutcome(0.75, 0), 0.75, 0, NOISE_RNG);
   assert.ok(slice.curveSeverity > 0 && slice.curveSeverity <= 1);
   const hookOutcome = classifyOutcome(-0.75, 0);
-  const hook = solveLaunch(hookOutcome, -0.75, NOISE_RNG);
+  const hook = solveLaunch(hookOutcome, -0.75, 0, NOISE_RNG);
   assert.ok(hook.curveSeverity < 0 && hook.curveSeverity >= -1, 'hook curves left, bounded');
-  close(hook.curveSeverity, expectedLaunch(hookOutcome, -0.75).curveSeverity, 1e-12);
+  close(hook.curveSeverity, expectedLaunch(hookOutcome, -0.75, 0).curveSeverity, 1e-12);
   close(hook.lateralAccel, physics.curveAccelPerRadius * hook.curveSeverity, 1e-12);
   close(slice.lateralAccel, physics.curveAccelPerRadius * slice.curveSeverity, 1e-12);
 
@@ -178,7 +182,7 @@ test('lateral curve is bounded to the unit severity domain', () => {
     carryM: 72,
     apexM: 22.5,
   };
-  const clamped = solveLaunch(extreme, 0.8, NOISE_RNG);
+  const clamped = solveLaunch(extreme, 0.8, 0, NOISE_RNG);
   assert.equal(clamped.curveSeverity, 1);
   assert.equal(clamped.lateralAccel, physics.curveAccelPerRadius);
   assert.equal(clamped.startDirDeg, -10);
@@ -191,8 +195,8 @@ test('noise: ±mistakeNoisePct on carry and apex, 2 draws, PERFECT and MISS draw
   // Draw count & boundary mapping using a scripted RNG (u = 0 ⇒ −amp, u = 1 ⇒ +amp).
   const zeroRng = () => 0;
   const oneRng = () => 1;
-  const lo = solveLaunch(good, 0.2, zeroRng);
-  const hi = solveLaunch(good, 0.2, oneRng);
+  const lo = solveLaunch(good, 0.2, 0, zeroRng);
+  const hi = solveLaunch(good, 0.2, 0, oneRng);
   close(lo.carryNoise, 1 - amp);
   close(lo.apexNoise, 1 - amp);
   close(hi.carryNoise, 1 + amp);
@@ -202,25 +206,25 @@ test('noise: ±mistakeNoisePct on carry and apex, 2 draws, PERFECT and MISS draw
   close(hi.carryM, good.carryM * (1 + amp));
   close(hi.apexM, good.apexM * (1 + amp));
 
-  // First uniform scales carry, second scales apex.
+  // First uniform scales carry, second scales apex, third (M7.5) is the angle scatter.
   let calls = 0;
   const seq: Rng = () => {
     calls += 1;
     return calls === 1 ? 0 : 1;
   };
-  const split = solveLaunch(good, 0.2, seq);
-  assert.equal(calls, 2);
+  const split = solveLaunch(good, 0.2, 0, seq);
+  assert.equal(calls, 3);
   close(split.carryNoise, 1 - amp);
   close(split.apexNoise, 1 + amp);
 
   // PERFECT: deterministic, no draws. MISS: no draws.
   const perfectOutcome = classifyOutcome(0, 0);
-  const perfect = solveLaunch(perfectOutcome, 0, throwingRng);
+  const perfect = solveLaunch(perfectOutcome, 0, 0, throwingRng);
   assert.equal(perfect.carryM, club.maxCarryM);
   assert.equal(perfect.apexM, club.maxApexM);
   assert.equal(perfect.carryNoise, 1);
   assert.equal(perfect.apexNoise, 1);
-  const miss = solveLaunch(classifyOutcome(0, 0.96), 0, throwingRng);
+  const miss = solveLaunch(classifyOutcome(0, 0.96), 0, 0.96, throwingRng);
   assert.equal(miss.hasFlight, false);
 
   // Statistical bounds over many seeds: factors stay within [1 − amp, 1 + amp]
@@ -228,7 +232,7 @@ test('noise: ±mistakeNoisePct on carry and apex, 2 draws, PERFECT and MISS draw
   let minFactor = Infinity;
   let maxFactor = -Infinity;
   for (let seed = 1; seed <= 400; seed += 1) {
-    const plan = solveLaunch(classifyOutcome(0.75, 0), 0.75, createRng(seed));
+    const plan = solveLaunch(classifyOutcome(0.75, 0), 0.75, 0, createRng(seed));
     for (const factor of [plan.carryNoise, plan.apexNoise]) {
       assert.ok(factor >= 1 - amp - 1e-12 && factor <= 1 + amp + 1e-12, `noise factor ${factor} in band`);
       minFactor = Math.min(minFactor, factor);
@@ -242,8 +246,8 @@ test('noise: ±mistakeNoisePct on carry and apex, 2 draws, PERFECT and MISS draw
   assert.ok(maxFactor > 1 + amp - 0.01, `explores the high end (max ${maxFactor})`);
 
   // Same seed + same outcome ⇒ identical plan (reproducible ?seed=).
-  const a = solveLaunch(classifyOutcome(-0.75, 0), -0.75, createRng(12345));
-  const b = solveLaunch(classifyOutcome(-0.75, 0), -0.75, createRng(12345));
+  const a = solveLaunch(classifyOutcome(-0.75, 0), -0.75, 0, createRng(12345));
+  const b = solveLaunch(classifyOutcome(-0.75, 0), -0.75, 0, createRng(12345));
   assert.deepEqual(a, b);
 });
 
@@ -257,7 +261,7 @@ test('degenerate clamps (open item #18): carry ≥ minCarryM, apex ≥ minApexM,
     carryM: 0.001,
     apexM: 0.01,
   };
-  const plan = solveLaunch(degenerate, 0.1, NOISE_RNG);
+  const plan = solveLaunch(degenerate, 0.1, 0, NOISE_RNG);
   assert.equal(plan.carryM, physics.minCarryM);
   assert.equal(plan.apexM, physics.minApexM);
   assert.ok(Number.isFinite(plan.launchAngleRad) && plan.launchAngleRad > 0);
@@ -268,16 +272,224 @@ test('degenerate clamps (open item #18): carry ≥ minCarryM, apex ≥ minApexM,
 
   // Zero table numbers + the lowest possible noise draw still clamp cleanly.
   const zero: Outcome = { region: 'hook', label: 'HOOK', severity: 1, carryPct: 0, apexPct: 0, carryM: 0, apexM: 0 };
-  const zeroPlan = solveLaunch(zero, -0.8, () => 0);
+  const zeroPlan = solveLaunch(zero, -0.8, 0, () => 0);
   assert.equal(zeroPlan.carryM, physics.minCarryM);
   assert.equal(zeroPlan.apexM, physics.minApexM);
   assert.ok(Number.isFinite(zeroPlan.launchSpeed));
 
   // Negative garbage clamps up too.
   const negative: Outcome = { region: 'top', label: 'TOP', severity: 0.5, carryPct: -5, apexPct: -5, carryM: -3, apexM: -1 };
-  const negPlan = solveLaunch(negative, 0.2, NOISE_RNG);
+  const negPlan = solveLaunch(negative, 0.2, 0, NOISE_RNG);
   assert.equal(negPlan.carryM, physics.minCarryM);
   assert.equal(negPlan.apexM, physics.minApexM);
+});
+
+
+// ---------------------------------------------------------------------------
+// M7.5 angle scatter (PLAN §6.3)
+// ---------------------------------------------------------------------------
+
+/** Good-region outcome shape as a standalone fixture (lets the scatter test pick any crosshair point). */
+function goodFixtureAt(x: number, y: number): Outcome {
+  // classifyOutcome at (0.2, 0) gives a severity-0 good outcome; reuse its numbers so
+  // the fixture stays valid at any r without touching the classifier.
+  const base = classifyOutcome(0.2, 0);
+  return { ...base, region: 'good', label: 'GOOD', severity: 0, carryPct: 100, apexPct: 100, carryM: club.maxCarryM, apexM: club.maxApexM };
+}
+
+/** M7.5 scatter magnitude (degrees) at crosshair distance r: max × clamp01((r − r_tc)/(1 − r_tc)). */
+function scatterMagnitudeDeg(r: number): number {
+  const tc = config.zones.trueCentrePct / 100;
+  return physics.angleScatterMaxDeg * clamp01((r - tc) / (1 - tc));
+}
+
+test('M7.5 angle scatter: config defaults + formula at the good-ring edge', () => {
+  assert.equal(config.zones.trueCentrePct, 1.0);
+  assert.equal(physics.angleScatterMaxDeg, 3.0);
+  assert.equal(goodFixtureAt(0, 0).region, 'good');
+  // Good-ring edge r ≈ 36.4%: ~±1.07° (PLAN §6.3: ~±1° at the good-ring edge).
+  const edge = config.zones.goodRadiusPct / 100;
+  close(scatterMagnitudeDeg(edge), 1.0727, 1e-4);
+  assert.ok(scatterMagnitudeDeg(edge) > 1 && scatterMagnitudeDeg(edge) < 1.1);
+  assert.equal(scatterMagnitudeDeg(1), physics.angleScatterMaxDeg);
+});
+
+test('M7.5 dead centre (r ≤ trueCentre): no scatter draw, bit-identical to the zero-scatter launch', () => {
+  const tc = config.zones.trueCentrePct / 100;
+  // (0, 0) PERFECT: a throwing RNG proves no draw at all.
+  const perfectOutcome = classifyOutcome(0, 0);
+  const perfect = solveLaunch(perfectOutcome, 0, 0, throwingRng);
+  const exp = expectedLaunch(perfectOutcome, 0, 0); // scatter 0
+  assert.equal(perfect.scatterDeg, 0);
+  assert.equal(perfect.startDirDeg, 0);
+  assert.equal(perfect.hasFlight, true);
+  assert.equal(perfect.carryM, exp.carryM);
+  assert.equal(perfect.apexM, exp.apexM);
+  assert.equal(perfect.carryNoise, 1);
+  assert.equal(perfect.apexNoise, 1);
+  assert.equal(perfect.launchAngleRad, exp.launchAngleRad);
+  assert.equal(perfect.launchSpeed, exp.launchSpeed);
+  assert.equal(perfect.vx, exp.vx);
+  close(perfect.vy, exp.vy, 1e-12);
+  assert.equal(perfect.vz, exp.vz);
+  assert.equal(perfect.curveSeverity, 0);
+  assert.equal(perfect.lateralAccel, 0);
+
+  // Exactly on the true-centre boundary (strict >): the scatter uniform is not drawn, offset 0.
+  // A non-PERFECT region inside the true centre still draws its carry/apex noise ([8], [9]) —
+  // only the scatter draw [10] is skipped (r is the condition, not the region).
+  let boundaryCalls = 0;
+  const boundary = solveLaunch(goodFixtureAt(tc, 0), tc, 0, () => {
+    boundaryCalls += 1;
+    return 0.5;
+  });
+  assert.equal(boundaryCalls, 2, 'good inside true centre: carry + apex noise only, no scatter draw');
+  assert.equal(boundary.scatterDeg, 0);
+  let insideCalls = 0;
+  const goodInside = solveLaunch(goodFixtureAt(0, tc * 0.5), 0, tc * 0.5, () => {
+    insideCalls += 1;
+    return 0.5;
+  });
+  assert.equal(insideCalls, 2, 'inside true centre: no scatter draw');
+  assert.equal(goodInside.scatterDeg, 0);
+  assert.equal(goodInside.startDirDeg, 0);
+  // Diagonal points use r = hypot(x, y): (tc/√2, tc/√2) lies inside the true centre (r ≤ tc).
+  const diag = tc / Math.SQRT2;
+  let diagCalls = 0;
+  const diagonal = solveLaunch(goodFixtureAt(diag, diag), diag, diag, () => {
+    diagCalls += 1;
+    return 0.5;
+  });
+  assert.equal(diagCalls, 2, 'diagonal inside true centre: no scatter draw');
+  assert.equal(diagonal.scatterDeg, 0);
+});
+
+test('M7.5 scatter magnitude: zero at the true centre, linear + monotone in r, bounded by the max at the rim', () => {
+  const tc = config.zones.trueCentrePct / 100;
+  const plusRng: Rng = () => 1; // u = 1 ⇒ +magnitude (and carry/apex noise +amp; irrelevant here)
+  const minusRng: Rng = () => 0; // u = 0 ⇒ −magnitude
+
+  assert.equal(solveLaunch(goodFixtureAt(tc, 0), tc, 0, plusRng).scatterDeg, 0);
+  const radii = [tc + 0.001, 0.05, 0.2, 0.364, 0.5, 0.75, 0.99, 1];
+  let prev = 0;
+  for (const r of radii) {
+    const expected = scatterMagnitudeDeg(r);
+    const plus = solveLaunch(goodFixtureAt(r, 0), r, 0, plusRng).scatterDeg;
+    const minus = solveLaunch(goodFixtureAt(-r, 0), -r, 0, minusRng).scatterDeg;
+    close(plus, expected, 1e-12, `r=${r}: +magnitude`);
+    close(minus, -expected, 1e-12, `r=${r}: −magnitude`);
+    assert.ok(plus > prev, `monotone increasing through r=${r}`);
+    assert.ok(plus <= physics.angleScatterMaxDeg && minus >= -physics.angleScatterMaxDeg, 'bounded by the max');
+    prev = plus;
+  }
+  // At the rim the magnitude equals the configured maximum exactly.
+  assert.equal(solveLaunch(goodFixtureAt(1, 0), 1, 0, plusRng).scatterDeg, physics.angleScatterMaxDeg);
+  assert.equal(solveLaunch(goodFixtureAt(0, -1), 0, -1, minusRng).scatterDeg, -physics.angleScatterMaxDeg);
+
+  // r is the radial distance: (x, y) on the same circle gives the same magnitude, on either side.
+  const r = 0.6;
+  const mag = scatterMagnitudeDeg(r);
+  const onX = solveLaunch(goodFixtureAt(r, 0), r, 0, plusRng).scatterDeg;
+  const onDiag = solveLaunch(goodFixtureAt(r / Math.SQRT2, r / Math.SQRT2), r / Math.SQRT2, r / Math.SQRT2, plusRng).scatterDeg;
+  const onNegDiag = solveLaunch(goodFixtureAt(-r / Math.SQRT2, -r / Math.SQRT2), -r / Math.SQRT2, -r / Math.SQRT2, plusRng).scatterDeg;
+  close(onX, mag, 1e-12);
+  close(onDiag, mag, 1e-12);
+  close(onNegDiag, mag, 1e-12);
+});
+
+test('M7.5 draw order: [8] carry, [9] apex, [10] scatter — exactly one scatter draw per qualifying flying shot', () => {
+  // GOOD at r = 0.2 (outside the true centre, not PERFECT): 3 draws, values land in [8], [9], [10].
+  const values = [0.1, 0.9, 1];
+  let calls = 0;
+  const scripted: Rng = () => values[calls++] ?? 0.5;
+  const good = solveLaunch(classifyOutcome(0.2, 0), 0.2, 0, scripted);
+  assert.equal(calls, 3);
+  const amp = physics.mistakeNoisePct / 100;
+  close(good.carryNoise, 1 + (2 * 0.1 - 1) * amp);
+  close(good.apexNoise, 1 + (2 * 0.9 - 1) * amp);
+  close(good.scatterDeg, scatterMagnitudeDeg(0.2), 1e-12);
+
+  // PERFECT outside the true centre (e.g. r = 0.05): only the scatter draw [10] — one draw.
+  let perfectCalls = 0;
+  const perfectOut = classifyOutcome(0.05, 0);
+  assert.equal(perfectOut.region, 'perfect');
+  const perfectOffCentre = solveLaunch(perfectOut, 0.05, 0, () => {
+    perfectCalls += 1;
+    return 0;
+  });
+  assert.equal(perfectCalls, 1);
+  assert.equal(perfectOffCentre.carryNoise, 1);
+  assert.equal(perfectOffCentre.apexNoise, 1);
+  close(perfectOffCentre.scatterDeg, -scatterMagnitudeDeg(0.05), 1e-12);
+
+  // PERFECT at the centre: zero draws. MISS (anywhere): zero draws.
+  let centreCalls = 0;
+  solveLaunch(classifyOutcome(0, 0), 0, 0, () => {
+    centreCalls += 1;
+    return 0.5;
+  });
+  assert.equal(centreCalls, 0);
+  let missCalls = 0;
+  const miss = solveLaunch(classifyOutcome(0, 0.96), 0, 0.96, () => {
+    missCalls += 1;
+    return 0.5;
+  });
+  assert.equal(missCalls, 0);
+  assert.equal(miss.scatterDeg, 0);
+  assert.equal(miss.startDirDeg, 0);
+});
+
+test('M7.5 same seed + same position ⇒ identical launch vector; different seeds ⇒ different angles within bounds', () => {
+  const outcome = classifyOutcome(0.75, 0);
+  const a = solveLaunch(outcome, 0.75, 0, createRng(12345));
+  const b = solveLaunch(outcome, 0.75, 0, createRng(12345));
+  assert.deepEqual(a, b);
+  assert.notEqual(a.scatterDeg, 0, 'a slice at r = 0.75 actually scatters');
+
+  const bound = scatterMagnitudeDeg(0.75);
+  const angles = new Set<number>();
+  const vxs = new Set<number>();
+  let minScatter = Infinity;
+  let maxScatter = -Infinity;
+  for (let seed = 1; seed <= 200; seed += 1) {
+    const plan = solveLaunch(outcome, 0.75, 0, createRng(seed));
+    assert.ok(Math.abs(plan.scatterDeg) <= bound + 1e-12, `seed ${seed}: |scatter| ${plan.scatterDeg} ≤ ${bound}`);
+    assert.notEqual(plan.scatterDeg, 0);
+    angles.add(plan.scatterDeg);
+    vxs.add(plan.vx);
+    minScatter = Math.min(minScatter, plan.scatterDeg);
+    maxScatter = Math.max(maxScatter, plan.scatterDeg);
+  }
+  assert.ok(angles.size > 190, `different seeds give different scatter offsets (${angles.size} distinct of 200)`);
+  assert.ok(vxs.size > 190, 'different seeds give different launch vectors');
+  assert.ok(minScatter < -0.8 * bound && maxScatter > 0.8 * bound, 'scatter covers both sides of the bound');
+  assert.ok(minScatter >= -bound && maxScatter <= bound);
+
+  // Scatter is added on top of the table start direction (table slice entry ≈ −8.75° at r = 0.75).
+  const exp = expectedLaunch(outcome, 0.75, 0, a.carryNoise, a.apexNoise, a.scatterDeg);
+  assert.equal(a.startDirDeg, exp.startDirDeg);
+  assert.equal(a.vx, exp.vx);
+  close(a.vy, exp.vy, 1e-12);
+  assert.equal(a.vz, exp.vz);
+  assert.equal(a.launchSpeed, exp.launchSpeed);
+  assert.equal(a.launchAngleRad, exp.launchAngleRad);
+  // Carry / apex are untouched by the scatter term.
+  assert.equal(a.carryNoise, b.carryNoise);
+  assert.equal(a.carryM, b.carryM);
+});
+
+test('M7.5 scatter adds to top/chunk signed table directions without touching the sign rule', () => {
+  // Top at (0.3, 0.81): table cap is +1.5°; scatter adds on top (scripted u = 0.5 → 0 keeps the
+  // existing ±1.5° assertions in the start-direction test green, u = 1 adds the full magnitude).
+  const top = classifyOutcome(0.3, 0.81);
+  const r = Math.hypot(0.3, 0.81);
+  const shifted = solveLaunch(top, 0.3, 0.81, () => 1);
+  close(shifted.scatterDeg, scatterMagnitudeDeg(r), 1e-12);
+  close(shifted.startDirDeg, 1.5 + scatterMagnitudeDeg(r), 1e-12);
+  // The launch velocity always points along the final start direction (scatter included).
+  const dirRad = shifted.startDirDeg * DEG;
+  close(shifted.vx, Math.hypot(shifted.vx, shifted.vz) * Math.sin(dirRad), 1e-12);
+  close(shifted.vz, -Math.hypot(shifted.vx, shifted.vz) * Math.cos(dirRad), 1e-12);
 });
 
 // ---------------------------------------------------------------------------
@@ -395,7 +607,7 @@ test('zone sweep: simulated flight + roll match the closed-form landing and roll
   for (const fixture of zoneFixtures) {
     if (fixture.region === 'miss') continue;
     const outcome = classifyOutcome(fixture.x, fixture.y);
-    const plan = solveLaunch(outcome, fixture.x, NOISE_RNG);
+    const plan = solveLaunch(outcome, fixture.x, fixture.y, NOISE_RNG);
     const exp = expectedFlight(plan);
     const run = runSim(plan, 1 / 60);
 
@@ -416,7 +628,7 @@ test('closed-form landing check: distance at touchdown equals carry (before any 
   // Use a long-roll-free shot? No — instead sample a chunk (roll 'none') where
   // the final distance IS the carry, and a perfect shot where distance at the
   // exact landing substep is checked through a 120 Hz frame start.
-  const chunkPlan = solveLaunch(classifyOutcome(0, -0.9), 0, NOISE_RNG);
+  const chunkPlan = solveLaunch(classifyOutcome(0, -0.9), 0, -0.9, NOISE_RNG);
   const chunkExp = expectedFlight(chunkPlan);
   const chunkRun = runSim(chunkPlan, 1 / 60);
   assert.equal(chunkPlan.rollDecel, 0, "chunk roll class is 'none'");
@@ -425,7 +637,7 @@ test('closed-form landing check: distance at touchdown equals carry (before any 
   close(chunkRun.finalApex, chunkExp.apex, 1e-6);
 
   // Top: low apex, carries mostly forward, long roll class.
-  const topPlan = solveLaunch(classifyOutcome(0, 0.8), 0, NOISE_RNG);
+  const topPlan = solveLaunch(classifyOutcome(0, 0.8), 0, 0.8, NOISE_RNG);
   const topExp = expectedFlight(topPlan);
   assert.ok(topExp.apex < 3, `top apex is low (${topExp.apex.toFixed(2)} m)`);
   assert.ok(topPlan.rollDecel > 0 && topPlan.rollDecel < club.rollFriction, 'long roll = lowest friction');
@@ -440,19 +652,19 @@ test('carry is pinned: touchdown distance equals the table carry even under late
   for (const fixture of zoneFixtures) {
     if (fixture.region === 'miss') continue;
     const outcome = classifyOutcome(fixture.x, fixture.y);
-    const plan = solveLaunch(outcome, fixture.x, NOISE_RNG);
+    const plan = solveLaunch(outcome, fixture.x, fixture.y, NOISE_RNG);
     const exp = expectedFlight(plan);
     close(exp.carry, plan.carryM, 1e-9, `${fixture.name}: touchdown ${exp.carry} vs pinned carry ${plan.carryM}`);
   }
-  const slice = solveLaunch(classifyOutcome(0.75, 0), 0.75, NOISE_RNG);
+  const slice = solveLaunch(classifyOutcome(0.75, 0), 0.75, 0, NOISE_RNG);
   assert.ok(slice.lateralAccel > 0, 'slice actually curves');
   close(expectedFlight(slice).carry, slice.carryM, 1e-9);
 });
 
 test('roll classes: perfect rolls longer than slice; friction scaling matches config', () => {
-  const perfect = solveLaunch(classifyOutcome(0, 0), 0, throwingRng);
-  const slice = solveLaunch(classifyOutcome(0.75, 0), 0.75, NOISE_RNG);
-  const hook = solveLaunch(classifyOutcome(-0.75, 0), -0.75, NOISE_RNG);
+  const perfect = solveLaunch(classifyOutcome(0, 0), 0, 0, throwingRng);
+  const slice = solveLaunch(classifyOutcome(0.75, 0), 0.75, 0, NOISE_RNG);
+  const hook = solveLaunch(classifyOutcome(-0.75, 0), -0.75, 0, NOISE_RNG);
 
   assert.equal(perfect.rollClass, 'long');
   assert.equal(slice.rollClass, 'short');
@@ -505,7 +717,7 @@ test('roll classes: perfect rolls longer than slice; friction scaling matches co
 });
 
 test('frame pacing does not change the result (fixed substeps + exact stop)', () => {
-  const plan = solveLaunch(classifyOutcome(-0.75, 0), -0.75, createRng(777));
+  const plan = solveLaunch(classifyOutcome(-0.75, 0), -0.75, 0, createRng(777));
   const reference = runSim(plan, 1 / 120);
   for (const dt of [1 / 60, 1 / 144, 1 / 30, 0.05]) {
     const run = runSim(plan, dt);
@@ -534,7 +746,7 @@ test('frame pacing does not change the result (fixed substeps + exact stop)', ()
 });
 
 test('apex latches at its maximum during flight and stays put through roll', () => {
-  const plan = solveLaunch(classifyOutcome(0, 0.8), 0, NOISE_RNG); // low flat top shot
+  const plan = solveLaunch(classifyOutcome(0, 0.8), 0, 0.8, NOISE_RNG); // low flat top shot
   const exp = expectedFlight(plan);
   const sim = createBallSim();
   sim.launch(plan);
@@ -561,7 +773,7 @@ test('apex latches at its maximum during flight and stays put through roll', () 
 });
 
 test('MISS launch never leaves the tee (no flight, zero distance/apex)', () => {
-  const plan = solveLaunch(classifyOutcome(0, 0.96), 0, throwingRng);
+  const plan = solveLaunch(classifyOutcome(0, 0.96), 0, 0.96, throwingRng);
   const sim = createBallSim();
   sim.launch(plan);
   assert.equal(sim.phase, 'idle');
@@ -575,7 +787,7 @@ test('MISS launch never leaves the tee (no flight, zero distance/apex)', () => {
 });
 
 test('trail sampling: fixed sim clock, frame-rate independent, ends at the resting position', () => {
-  const plan = solveLaunch(classifyOutcome(0.75, 0), 0.75, createRng(42));
+  const plan = solveLaunch(classifyOutcome(0.75, 0), 0.75, 0, createRng(42));
   const runWithTrail = (dt: number) => {
     const trail = createTrailBuffer(config.anim.trail.points);
     const sim = createBallSim();
@@ -628,7 +840,7 @@ test('trail sampling: fixed sim clock, frame-rate independent, ends at the resti
   }
 
   // Longer flight: overflow keeps the newest `points` samples, ending at rest.
-  const perfect = solveLaunch(classifyOutcome(0, 0), 0, throwingRng);
+  const perfect = solveLaunch(classifyOutcome(0, 0), 0, 0, throwingRng);
   const big = createTrailBuffer(config.anim.trail.points);
   const simP = createBallSim();
   simP.launch(perfect, big);
@@ -645,7 +857,7 @@ test('trail sampling: fixed sim clock, frame-rate independent, ends at the resti
   // MISS never pushes anything into the trail.
   const missTrail = createTrailBuffer(config.anim.trail.points);
   const missSim = createBallSim();
-  missSim.launch(solveLaunch(classifyOutcome(0, 0.96), 0, throwingRng), missTrail);
+  missSim.launch(solveLaunch(classifyOutcome(0, 0.96), 0, 0.96, throwingRng), missTrail);
   missSim.step(0.5);
   assert.equal(missTrail.count, 0);
 });

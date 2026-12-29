@@ -7,7 +7,8 @@ import type { GameContext, GameState, GestureKind } from './game-state';
  * enter(): runs at the IMPACT → FLIGHT handoff, i.e. AT CONTACT, `anim.clubSwingMs`
  *   after swing expiry. Solves the launch vector from the classified outcome
  *   (systems/ballistics.ts — draws the two noise uniforms for non-PERFECT
- *   shots, fixed RNG draw order [8], [9]), resets the trail buffer + fade and
+ *   shots, fixed RNG draw order [8], [9], then the angle-scatter uniform [10]
+ *   for any flying shot outside the true centre), resets the trail buffer + fade and
  *   arms the ball simulation from the tee centre, passing the trail buffer so
  *   the simulation records the pooled trail points on its fixed substep clock —
  *   so the ball launches at the contact instant, never during IMPACT. Switches
@@ -48,8 +49,9 @@ export function createFlightState(ctx: GameContext, next: FlightNext): GameState
       }
 
       // Launch solver: noise draws [8] (carry) and [9] (apex) happen here for
-      // non-PERFECT shots — the fixed draw order lives in systems/ballistics.ts.
-      const shot = solveLaunch(outcome, ctx.crosshair.x, ctx.rng);
+      // non-PERFECT shots, then the angle-scatter draw [10] for any shot outside
+      // the true centre — the fixed draw order lives in systems/ballistics.ts.
+      const shot = solveLaunch(outcome, ctx.crosshair.x, ctx.crosshair.y, ctx.rng);
       ctx.shot = shot;
 
       // Fresh trail: empty the pool and restore full ribbon opacity, then let the

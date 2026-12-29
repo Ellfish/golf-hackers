@@ -163,7 +163,7 @@ function fixturePlans(): { name: string; plan: LaunchParams }[] {
     if (fixture.region === 'miss') continue;
     plans.push({
       name: fixture.name,
-      plan: solveLaunch(classifyOutcome(fixture.x, fixture.y), fixture.x, NOISE_RNG),
+      plan: solveLaunch(classifyOutcome(fixture.x, fixture.y), fixture.x, fixture.y, NOISE_RNG),
     });
   }
   return plans;
@@ -219,7 +219,7 @@ test('closed-form helpers match the pinned carry/apex and the fixed-substep simu
   }
 
   // MISS never flies: zero duration, helpers stay on the tee.
-  const miss = solveLaunch(classifyOutcome(0, 0.96), 0, NO_DRAW_RNG);
+  const miss = solveLaunch(classifyOutcome(0, 0.96), 0, 0.96, NO_DRAW_RNG);
   assert.equal(flightDurationSeconds(miss), 0);
   const missLanding = flightLandingPoint(miss);
   close(missLanding.y, teeCentreHeight(), 1e-12);
@@ -287,7 +287,7 @@ test('target framing matches an independent recomputation of fov + aim (desktop 
 
   for (const aspect of [ASPECT_DESKTOP, ASPECT_PORTRAIT]) {
     for (const [name, x, y] of cases) {
-      const plan = solveLaunch(classifyOutcome(x, y), x, NOISE_RNG);
+      const plan = solveLaunch(classifyOutcome(x, y), x, y, NOISE_RNG);
       const framing = computeArcFraming(plan, CAM_POS, aspect)!;
       const T = closedFormTime(plan);
       const tStart = skipFirst > 0 && skipFirst < T ? skipFirst : 0;
@@ -363,7 +363,7 @@ test('portrait aspect binds horizontally: a curving shot gets a wider lens on a 
   // A deep slice (x = 0.80 → severity ≈ 0.77, ~3.6 m/s² lateral accel under the M4.5 4.0 curve scale): its
   // azimuth span needs a larger vertical FOV on a 390×844 portrait viewport than on 1280×800 landscape,
   // while still fitting under fovMaxDeg (higher severities clamp on portrait — see the post-boost test below).
-  const plan = solveLaunch(classifyOutcome(0.8, 0), 0.8, NOISE_RNG);
+  const plan = solveLaunch(classifyOutcome(0.8, 0), 0.8, 0, NOISE_RNG);
   const landscape = computeArcFraming(plan, CAM_POS, ASPECT_DESKTOP)!;
   const portrait = computeArcFraming(plan, CAM_POS, ASPECT_PORTRAIT)!;
   assert.equal(portrait.clamped, false, 'this plan fits on portrait without hitting fovMaxDeg');
@@ -404,7 +404,7 @@ test('portrait aspect binds horizontally: a curving shot gets a wider lens on a 
 test('FOV clamp: short arcs stay at fovMinDeg; oversized arcs clamp to fovMaxDeg and keep apex + descent + landing', () => {
   // (a) Minimum clamp: a low flat top / a tiny chunk needs less than fovMinDeg → pinned at 34°.
   for (const [x, y] of [[0, 0.8], [0, -0.99], [0.99, 0]] as [number, number][]) {
-    const plan = solveLaunch(classifyOutcome(x, y), x, NOISE_RNG);
+    const plan = solveLaunch(classifyOutcome(x, y), x, y, NOISE_RNG);
     const framing = computeArcFraming(plan, CAM_POS, ASPECT_DESKTOP)!;
     assert.equal(framing.fovDeg, ARC.fovMinDeg, 'short arc pinned at fovMinDeg');
     assert.equal(framing.clamped, false);
@@ -444,7 +444,7 @@ test('FOV clamp: short arcs stay at fovMinDeg; oversized arcs clamp to fovMaxDeg
   assert.ok(early.firstOutsideT > 0 && early.firstOutsideT < apexT, `cropping is confined to the early climb (first outside t=${early.firstOutsideT.toFixed(2)} s < apex ${apexT.toFixed(2)} s)`);
 
   // (c) The clamp reads config: lowering fovMaxDeg clamps a normal hook shot to that value and keeps apex + landing.
-  const hook = solveLaunch(classifyOutcome(-0.75, 0), -0.75, NOISE_RNG);
+  const hook = solveLaunch(classifyOutcome(-0.75, 0), -0.75, 0, NOISE_RNG);
   withArcConfig({ fovMaxDeg: 40 }, () => {
     const f = computeArcFraming(hook, CAM_POS, ASPECT_DESKTOP)!;
     assert.equal(f.clamped, true);
@@ -471,7 +471,7 @@ test('post-boost wide curves: worst-end slice / hook fit on landscape but clamp 
     ['hook', -0.999, 0], // worst reachable hook: rim
   ];
   for (const [name, x, y] of cases) {
-    const plan = solveLaunch(classifyOutcome(x, y), x, NOISE_RNG);
+    const plan = solveLaunch(classifyOutcome(x, y), x, y, NOISE_RNG);
     const T = closedFormTime(plan);
     const apexT = plan.vy / g;
 
@@ -505,7 +505,7 @@ test('post-boost wide curves: worst-end slice / hook fit on landscape but clamp 
 
 test('skipFirstSeconds: early trajectory points do not bound the frame; shorter flights start at launch', () => {
   // (a) Default: the launch point is ~20° below the tee aim and excluded; changing the skip moves the bounds.
-  const top = solveLaunch(classifyOutcome(0, 0.8), 0, NOISE_RNG); // low flat shot
+  const top = solveLaunch(classifyOutcome(0, 0.8), 0, 0.8, NOISE_RNG); // low flat shot
   const topDefault = computeArcFraming(top, CAM_POS, ASPECT_DESKTOP)!;
   const topCam = framedCamera(topDefault, ASPECT_DESKTOP);
   assert.equal(isInFrame(ndcAt(top, 0, topCam)), false, 'default skip: launch point is outside the frame');
@@ -518,7 +518,7 @@ test('skipFirstSeconds: early trajectory points do not bound the frame; shorter 
   assert.equal(denseSweepExtent(top, topNoSkipCam, 0, 300).allInside, true, 'skip 0: whole flight from launch fits');
 
   // (b) A longer skip narrows the bounds to a later window (PERFECT: 0.5 s skips the early climb peak).
-  const perfect = solveLaunch(classifyOutcome(0, 0), 0, NO_DRAW_RNG);
+  const perfect = solveLaunch(classifyOutcome(0, 0), 0, 0, NO_DRAW_RNG);
   const perfectDefault = computeArcFraming(perfect, CAM_POS, ASPECT_DESKTOP)!;
   const perfectLate = withArcConfig({ skipFirstSeconds: 0.5 }, () => computeArcFraming(perfect, CAM_POS, ASPECT_DESKTOP)!);
   assert.notEqual(perfectLate.fovDeg, perfectDefault.fovDeg, 'different skip window ⇒ different bounds');
@@ -540,13 +540,13 @@ test('skipFirstSeconds: early trajectory points do not bound the frame; shorter 
 });
 
 test('degenerate MISS: no arc framing', () => {
-  const miss = solveLaunch(classifyOutcome(0, 0.96), 0, NO_DRAW_RNG);
+  const miss = solveLaunch(classifyOutcome(0, 0.96), 0, 0.96, NO_DRAW_RNG);
   assert.equal(miss.hasFlight, false);
   for (const aspect of [ASPECT_DESKTOP, ASPECT_PORTRAIT, 1]) {
     assert.equal(computeArcFraming(miss, CAM_POS, aspect), null, 'MISS never produces a framing');
   }
   // Defensive: non-finite aspect falls back to 1 instead of producing NaN.
-  const good = solveLaunch(classifyOutcome(0, 0), 0, NO_DRAW_RNG);
+  const good = solveLaunch(classifyOutcome(0, 0), 0, 0, NO_DRAW_RNG);
   const fallback = computeArcFraming(good, CAM_POS, Number.NaN)!;
   const square = computeArcFraming(good, CAM_POS, 1)!;
   assert.equal(fallback.fovDeg, square.fovDeg);
@@ -611,7 +611,7 @@ test('rig: eased tee → arc transition, exact hold, instant READY cut back to t
   // or ?arc=1); the default drone rig never takes this path (tests/camera.test.ts).
   const rig = createCameraRig(aspect, true);
   const camera = rig.camera;
-  const perfect = solveLaunch(classifyOutcome(0, 0), 0, NO_DRAW_RNG);
+  const perfect = solveLaunch(classifyOutcome(0, 0), 0, 0, NO_DRAW_RNG);
   const expected = computeArcFraming(perfect, CAM_POS, aspect)!;
 
   // Boot: tee framing + tee fog.
@@ -669,7 +669,7 @@ test('rig: eased tee → arc transition, exact hold, instant READY cut back to t
   assertTeeFraming(camera, aspect, 'abort cut');
 
   // Next shot: a different plan re-frames from the tee framing again.
-  const hook = solveLaunch(classifyOutcome(-0.75, 0), -0.75, NOISE_RNG);
+  const hook = solveLaunch(classifyOutcome(-0.75, 0), -0.75, 0, NOISE_RNG);
   const hookExpected = computeArcFraming(hook, CAM_POS, aspect)!;
   rig.previewArc(hook);
   rig.update(ARC.transitionMs / 1000, 0, TEE_BALL_Y, 0);
@@ -681,8 +681,8 @@ test('rig: MISS never re-aims; arc view off ⇒ previewArc is a no-op; transitio
   const aspect = ASPECT_DESKTOP;
   const rig = createCameraRig(aspect, true);
   const camera = rig.camera;
-  const miss = solveLaunch(classifyOutcome(0, 0.96), 0, NO_DRAW_RNG);
-  const perfect = solveLaunch(classifyOutcome(0, 0), 0, NO_DRAW_RNG);
+  const miss = solveLaunch(classifyOutcome(0, 0.96), 0, 0.96, NO_DRAW_RNG);
+  const perfect = solveLaunch(classifyOutcome(0, 0), 0, 0, NO_DRAW_RNG);
   const expected = computeArcFraming(perfect, CAM_POS, aspect)!;
 
   // MISS: previewArc is a no-op for the whole shot.
@@ -707,7 +707,7 @@ test('rig: MISS never re-aims; arc view off ⇒ previewArc is a no-op; transitio
 });
 
 test('rig: resize mid-flight retargets the arc framing (landscape → portrait slice)', () => {
-  const slice = solveLaunch(classifyOutcome(0.87, 0), 0.87, NOISE_RNG);
+  const slice = solveLaunch(classifyOutcome(0.87, 0), 0.87, 0, NOISE_RNG);
   const rig = createCameraRig(ASPECT_DESKTOP, true);
   const camera = rig.camera;
   rig.setViewport(DESKTOP_PX[0], DESKTOP_PX[1]);

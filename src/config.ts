@@ -35,6 +35,11 @@ export interface ClubConfig {
 export interface ZonesConfig {
   /** Sweet spot: r ≤ perfectRadiusPct ⇒ PERFECT. */
   perfectRadiusPct: number;
+  /**
+   * Dead-straight zone (M7.5, PLAN §6.3): r ≤ trueCentrePct gets zero angle
+   * scatter and draws no scatter uniform — only shots outside it wander.
+   */
+  trueCentrePct: number;
   /** Good ring: r ≤ goodRadiusPct ⇒ GOOD. */
   goodRadiusPct: number;
   /** Thin/top band: y > topBandPct (strict >) ⇒ TOP. */
@@ -473,6 +478,12 @@ export interface PhysicsConfig {
   curveAccelPerRadius: number;
   /** ± variance applied to carry/apex on non-PERFECT shots, percent. */
   mistakeNoisePct: number;
+  /**
+   * Maximum angle-scatter offset at the rim, degrees (M7.5, PLAN §6.3): the
+   * signed start-direction offset is uniform in ±this, scaled linearly by
+   * distance from the true centre (0 at `zones.trueCentrePct`, full at r = 1).
+   */
+  angleScatterMaxDeg: number;
   /** Fixed flight/roll integration substep rate, Hz (M4) — same determinism pattern as `swing.substepHz`. */
   substepHz: number;
   /** Minimum solved carry, metres — clamps degenerate outcomes so the solver can never divide by zero (M4, open item #18). */
@@ -686,6 +697,7 @@ export const config: GameConfig = {
 
   zones: {
     perfectRadiusPct: 8.0, // PLAN default (§6.1)
+    trueCentrePct: 1.0, // PLAN default (§6.3 / §10 M7.5): dead-straight zone — 1% of ring radius
     goodRadiusPct: 36.4, // decision #6 (§14): whole ball = good — 30.0 → 36.4 so the good ring equals the ball silhouette at rings radiusMultiple 2.75 (relation: goodRadiusPct = 100 / radiusMultiple)
     topBandPct: 70.0, // PLAN default (§6.1)
     missBandPct: 92.0, // PLAN default (§6.1)
@@ -896,6 +908,7 @@ export const config: GameConfig = {
     // entry, 3.5 → 4.0 m/s² at worst). ≈46 m of bend at full severity on a 7-iron flight (was ≈40 m at 3.5).
     curveAccelPerRadius: 4.0, // chosen default: m/s² per unit severity
     mistakeNoisePct: 2, // PLAN default (§6.3 / §9)
+    angleScatterMaxDeg: 3.0, // PLAN default (§6.3 / §10 M7.5): ± scatter at the rim, linear from zones.trueCentrePct
     substepHz: 120, // M4 chosen default: fixed 120 Hz flight/roll substeps, mirroring swing.substepHz
     minCarryM: 1, // PLAN open item #18: degenerate solver clamp
     minApexM: 0.2, // PLAN open item #18: degenerate solver clamp

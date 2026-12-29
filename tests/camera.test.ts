@@ -248,7 +248,7 @@ test('drone rig: holds the tee framing bit-exactly for camera.follow.delaySecond
   assert.equal(rig.ballScale, 1);
 
   // A shot starts (ball teed): previewArc is a no-op in drone mode.
-  const perfect = solveLaunch(classifyOutcome(0, 0), 0, NO_DRAW_RNG);
+  const perfect = solveLaunch(classifyOutcome(0, 0), 0, 0, NO_DRAW_RNG);
   rig.armFollow();
   rig.previewArc(perfect);
   assertTeeFraming(rig, 'armed');
@@ -589,7 +589,7 @@ test('arc-view rig: armFollow and beginCameraFlyBack are no-ops, previewArc work
   assertTeeFraming(rig, 'arc view: armFollow ignored');
 
   // previewArc: M4.5 eased re-aim with the tee position fixed and tee fog held.
-  const perfect = solveLaunch(classifyOutcome(0, 0), 0, NO_DRAW_RNG);
+  const perfect = solveLaunch(classifyOutcome(0, 0), 0, 0, NO_DRAW_RNG);
   const expected = computeArcFraming(perfect, TEE_POS, ASPECT)!;
   assert.ok(expected.fovDeg > TEE_FOV, 'PERFECT widens the lens a little');
   const LANDING_Z = -160;
@@ -1143,7 +1143,7 @@ test('FLY-BACK: only R acts (other keys / pointer ignored); R mid-fly-back cuts 
 
 test('arc debug view (arcView = true): M4.5 fixed-tee re-aim, no drone chase, tee fog throughout, instant cut at READY', () => {
   const m = makeMachine('perfect', { arcView: true, seed: 7 });
-  const perfect = solveLaunch(classifyOutcome(0, 0), 0, NO_DRAW_RNG);
+  const perfect = solveLaunch(classifyOutcome(0, 0), 0, 0, NO_DRAW_RNG);
   const expected = computeArcFraming(perfect, TEE_POS, ASPECT)!;
   assert.ok(m.rig.arcView);
 
@@ -1218,7 +1218,7 @@ test('arc off (default): armFollow drives the chase; previewArc does nothing; Q 
   // off the drone path (camera stays tee during the delay, then chases).
   const rig = createCameraRig(ASPECT, false);
   rig.setViewport(1280, 800);
-  const hook = solveLaunch(classifyOutcome(-0.75, 0), -0.75, NOISE_RNG);
+  const hook = solveLaunch(classifyOutcome(-0.75, 0), -0.75, 0, NOISE_RNG);
   const arc = computeArcFraming(hook, TEE_POS, ASPECT)!;
   rig.armFollow();
   rig.previewArc(hook);

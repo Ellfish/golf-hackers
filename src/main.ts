@@ -135,6 +135,7 @@ interface DebugReadout {
   readonly label: HTMLElement;
   readonly carry: HTMLElement;
   readonly apex: HTMLElement;
+  readonly scat: HTMLElement;
   readonly dist: HTMLElement;
   readonly peak: HTMLElement;
   readonly side: HTMLElement;
@@ -159,6 +160,12 @@ function requireElement<T extends HTMLElement>(id: string): T {
 function formatSigned(value: number): string {
   const safe = Math.abs(value) < DEBUG_ZERO_EPSILON ? 0 : value;
   return `${safe < 0 ? '-' : '+'}${Math.abs(safe).toFixed(2)}`;
+}
+
+/** Signed two-decimal degrees for the M7.5 angle-scatter debug telemetry (allocates; debug HUD only, ~2 Hz). */
+function formatScatterDeg(value: number): string {
+  const safe = Math.abs(value) < DEBUG_ZERO_EPSILON ? 0 : value;
+  return `${safe < 0 ? '-' : '+'}${Math.abs(safe).toFixed(2)}°`;
 }
 
 /** Signed one-decimal degrees for the camera aim debug telemetry (allocates; debug HUD only, ~2 Hz). */
@@ -376,6 +383,7 @@ function boot(): void {
       label: requireElement<HTMLElement>('debug-label'),
       carry: requireElement<HTMLElement>('debug-carry'),
       apex: requireElement<HTMLElement>('debug-apex'),
+      scat: requireElement<HTMLElement>('debug-scat'),
       dist: requireElement<HTMLElement>('debug-dist'),
       peak: requireElement<HTMLElement>('debug-peak'),
       side: requireElement<HTMLElement>('debug-x'),
@@ -584,6 +592,9 @@ function boot(): void {
           debugReadout.carry.textContent = '--';
           debugReadout.apex.textContent = '--';
         }
+        // M7.5: signed angle-scatter offset applied to this shot's start direction (-- before a launch).
+        const shot = ctx.shot;
+        debugReadout.scat.textContent = shot === null ? '--' : formatScatterDeg(shot.scatterDeg);
         debugWindowSeconds = 0;
         debugWindowFrames = 0;
       }
