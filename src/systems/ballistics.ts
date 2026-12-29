@@ -21,10 +21,11 @@ import type { TrailBuffer } from './trail';
  *   4. Degenerate clamps (open item #18, applied AFTER noise):
  *        C = max(minCarryM, tableCarryM · carryNoise)
  *        A = max(minApexM,  tableApexM  · apexNoise)
- *   5. Vacuum parabola (launched from the teed ball centre, y = teeCentreY):
- *        θ  = atan(4A / C)
- *        v₀ = √(2·g·A) / sin θ
- *      with horizontal speed v₀·cos θ along the start azimuth.
+ *   5. Vacuum parabola with pinned carry (launched from the teed ball centre):
+ *        v_y = √(2·g·A)                          (apex A above the tee)
+ *        T   = (v_y + √(v_y² + 2·g·h_tee)) / g   (flight time; h_tee = tee clearance)
+ *        v_h = √(max(0, C² − (½·a·T²)²)) / T     (pinned: touchdown distance = C exactly)
+ *        θ = atan2(v_y, v_h),  v₀ = √(v_y² + v_h²), horizontal along the start azimuth.
  *   6. Start direction = lerp(pair[0], pair[1], severity) degrees, negative =
  *      left of downrange (−X), positive = right (+X). For `top` and `chunk` the
  *      table value is a magnitude cap: the sign of the crosshair x is applied
@@ -204,15 +205,24 @@ export function solveLaunch(outcome: Outcome, x: number, rng: Rng): LaunchParams
     };
   }
 
-  // --- Vacuum parabola: θ = atan(4A/C), v₀ = √(2gA) / sin θ ------------------
+  // --- Vacuum parabola with pinned carry (M4 review ruling, PLAN §6.3) -------
+  // Vertical launch is fixed by the apex: v_y = √(2gA); the flight time T follows
+  // from the tee clearance. The horizontal speed is then solved so the touchdown
+  // distance equals the table carry C EXACTLY, lateral curve drift included
+  // (real-golf carry semantics — carry is the tee-to-landing distance):
+  //     |v_h·T·u + ½·a·T²·p| = C   with u ⊥ p   ⇒   v_h = √(C² − (½aT²)²) / T
+  // Without the pin the lateral curve landed curved shots ~5% long (M4 report).
   const g = physics.gravity;
-  const launchAngleRad = Math.atan((4 * apexM) / carryM);
-  const launchSpeed = Math.sqrt(2 * g * apexM) / Math.sin(launchAngleRad);
+  const vy = Math.sqrt(2 * g * apexM);
+  const teeClearance = config.scene.tee.heightM - config.scene.tee.seatDepthM; // launch height − ground contact
+  const flightTime = (vy + Math.sqrt(Math.max(0, vy * vy + 2 * g * teeClearance))) / g;
+  const drift = 0.5 * lateralAccel * flightTime * flightTime; // lateral displacement at touchdown (signed)
+  const horizontalSpeed = Math.sqrt(Math.max(0, carryM * carryM - drift * drift)) / flightTime;
+  const launchSpeed = Math.sqrt(horizontalSpeed * horizontalSpeed + vy * vy);
+  const launchAngleRad = Math.atan2(vy, horizontalSpeed);
   const dirRad = startDirDeg * DEG_TO_RAD;
-  const horizontalSpeed = launchSpeed * Math.cos(launchAngleRad);
   const vx = horizontalSpeed * Math.sin(dirRad);
   const vz = -horizontalSpeed * Math.cos(dirRad);
-  const vy = launchSpeed * Math.sin(launchAngleRad);
 
   return {
     region: outcome.region,

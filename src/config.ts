@@ -265,8 +265,6 @@ export interface AnimConfig {
 export interface PhysicsConfig {
   /** Gravity, m/s². */
   gravity: number;
-  /** Start-direction bulge, degrees per unit of lateral (x) crosshair offset. */
-  bulgeDegPerRadius: number;
   /** Lateral in-flight acceleration per unit of curve severity, m/s². */
   curveAccelPerRadius: number;
   /** ± variance applied to carry/apex on non-PERFECT shots, percent. */
@@ -575,7 +573,6 @@ export const config: GameConfig = {
 
   physics: {
     gravity: 9.81, // PLAN default (§9)
-    bulgeDegPerRadius: 8.0, // chosen default: matches the §6.2 table — heel/toe start 0→±8° at the rim
     curveAccelPerRadius: 3.5, // chosen default: m/s² per unit severity — ≈40 m of bend at full severity on a 7-iron flight
     mistakeNoisePct: 2, // PLAN default (§6.3 / §9)
     substepHz: 120, // M4 chosen default: fixed 120 Hz flight/roll substeps, mirroring swing.substepHz

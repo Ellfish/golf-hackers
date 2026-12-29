@@ -35,9 +35,17 @@ function expectedLaunch(outcome: Outcome, x: number, carryNoise = 1, apexNoise =
   let dir = shape.startDirDeg[0] + (shape.startDirDeg[1] - shape.startDirDeg[0]) * s;
   if (outcome.region === 'top' || outcome.region === 'chunk') dir = x < 0 ? -dir : x > 0 ? dir : 0;
   const curve = Math.max(-1, Math.min(1, shape.curveDir * (shape.curve[0] + (shape.curve[1] - shape.curve[0]) * s)));
-  const theta = Math.atan((4 * A) / C);
-  const v0 = Math.sqrt(2 * g * A) / Math.sin(theta);
-  const vh = v0 * Math.cos(theta);
+  // Pinned solver (M4 review ruling): v_y from the apex, flight time from the
+  // tee clearance, horizontal speed solved so the touchdown distance equals C
+  // exactly — curve drift included.
+  const lateral = physics.curveAccelPerRadius * curve;
+  const vy = Math.sqrt(2 * g * A);
+  const clearance = config.scene.tee.heightM - config.scene.tee.seatDepthM;
+  const T = (vy + Math.sqrt(Math.max(0, vy * vy + 2 * g * clearance))) / g;
+  const drift = 0.5 * lateral * T * T;
+  const vh = Math.sqrt(Math.max(0, C * C - drift * drift)) / T;
+  const theta = Math.atan2(vy, vh);
+  const v0 = Math.sqrt(vh * vh + vy * vy);
   const rollDecel = shape.roll === 'none' ? 0 : club.rollFriction * config.outcomes.rollFrictionScale[shape.roll];
   return {
     carryM: C,
@@ -107,11 +115,10 @@ test('every ?zone= fixture matches the independently computed launch vector', ()
     close(plan.vz, exp.vz);
     close(plan.rollDecel, exp.rollDecel);
 
-    // Identity checks straight from the PLAN formulas.
-    close(plan.launchAngleRad, Math.atan((4 * plan.apexM) / plan.carryM));
-    close(plan.launchSpeed, Math.sqrt(2 * physics.gravity * plan.apexM) / Math.sin(plan.launchAngleRad));
+    // Identity checks straight from the PLAN formulas (pinned solver).
     close(Math.hypot(plan.vx, plan.vy, plan.vz), plan.launchSpeed);
-    close(plan.vy, Math.sqrt(2 * physics.gravity * plan.apexM)); // v₀·sinθ = √(2gA)
+    close(plan.vy, Math.sqrt(2 * physics.gravity * plan.apexM)); // v₀·sinθ = √(2gA), always
+    close(plan.vy / plan.launchSpeed, Math.sin(plan.launchAngleRad)); // θ = atan2(v_y, v_h)
   }
 });
 
@@ -256,8 +263,8 @@ test('degenerate clamps (open item #18): carry ≥ minCarryM, apex ≥ minApexM,
   assert.ok(Number.isFinite(plan.launchAngleRad) && plan.launchAngleRad > 0);
   assert.ok(Number.isFinite(plan.launchSpeed) && plan.launchSpeed > 0);
   for (const v of [plan.vx, plan.vy, plan.vz]) assert.ok(Number.isFinite(v));
-  close(plan.launchAngleRad, Math.atan((4 * physics.minApexM) / physics.minCarryM));
-  close(plan.launchSpeed, Math.sqrt(2 * physics.gravity * physics.minApexM) / Math.sin(plan.launchAngleRad));
+  close(plan.vy, Math.sqrt(2 * physics.gravity * physics.minApexM));
+  close(Math.hypot(plan.vx, plan.vy, plan.vz), plan.launchSpeed);
 
   // Zero table numbers + the lowest possible noise draw still clamp cleanly.
   const zero: Outcome = { region: 'hook', label: 'HOOK', severity: 1, carryPct: 0, apexPct: 0, carryM: 0, apexM: 0 };
@@ -424,6 +431,22 @@ test('closed-form landing check: distance at touchdown equals carry (before any 
   assert.ok(topPlan.rollDecel > 0 && topPlan.rollDecel < club.rollFriction, 'long roll = lowest friction');
   const topRun = runSim(topPlan, 1 / 60);
   close(topRun.finalDistance, topExp.total, 1e-9);
+});
+
+test('carry is pinned: touchdown distance equals the table carry even under lateral curve', () => {
+  // M4 review ruling (PLAN §6.3): real-golf carry semantics — the tee-to-landing
+  // distance equals C exactly, curve drift and tee clearance included. The
+  // unpinned solver landed curved shots ~5% long.
+  for (const fixture of zoneFixtures) {
+    if (fixture.region === 'miss') continue;
+    const outcome = classifyOutcome(fixture.x, fixture.y);
+    const plan = solveLaunch(outcome, fixture.x, NOISE_RNG);
+    const exp = expectedFlight(plan);
+    close(exp.carry, plan.carryM, 1e-9, `${fixture.name}: touchdown ${exp.carry} vs pinned carry ${plan.carryM}`);
+  }
+  const slice = solveLaunch(classifyOutcome(0.75, 0), 0.75, NOISE_RNG);
+  assert.ok(slice.lateralAccel > 0, 'slice actually curves');
+  close(expectedFlight(slice).carry, slice.carryM, 1e-9);
 });
 
 test('roll classes: perfect rolls longer than slice; friction scaling matches config', () => {

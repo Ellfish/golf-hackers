@@ -136,11 +136,13 @@ Defaults for the 7-Iron (carry 160 m / apex 30 m); every number configurable; wi
 
 ### 6.3 From table to trajectory
 
-Carry `C` and apex `A` (metres) come from the club config scaled by the table. Solve the launch vector from a vacuum parabola — deterministic and honours the config numbers exactly:
+Carry `C` and apex `A` (metres) come from the club config scaled by the table. The launch vector is solved from a vacuum parabola with **pinned carry** (M4 review ruling) — deterministic and honours the config numbers exactly: the touchdown distance equals `C` even with the lateral curve applied (real-golf carry semantics — carry is the tee-to-landing distance, drift included; the unpinned version landed curved shots ~5% long):
 
 ```
-θ  = atan(4A / C)            // launch angle
-v₀ = √(2·g·A) / sin θ        // launch speed
+v_y = √(2·g·A)                                // vertical launch from the apex
+T   = (v_y + √(v_y² + 2·g·h_tee)) / g         // flight time (h_tee = tee clearance)
+v_h = √(max(0, C² − (½·a·T²)²)) / T           // horizontal speed pinned to carry C
+θ = atan2(v_y, v_h);  v₀ = √(v_y² + v_h²)
 ```
 
 - **Start direction** = bulge offset (degrees, from the table) rotated about Y.
@@ -225,7 +227,6 @@ export interface AnimConfig {      // brief item 7
 
 export interface PhysicsConfig {
   gravity: number;                 // 9.81
-  bulgeDegPerRadius: number;       // start-direction degrees per unit offset
   curveAccelPerRadius: number;     // lateral accel per unit severity (m/s²)
   mistakeNoisePct: number;         // 2 – variance on non-perfect shots
 }
@@ -282,6 +283,7 @@ Club head (face + shaft stub fading halfway) sweeps in from the bottom of screen
 **Goal:** the ride.
 After `follow.delaySeconds`, damped chase (configurable stiffness/offset/FOV); after the result hold, animated fly-back to the tee framing.
 **Fog note (M1 finding):** M1's fog (`scene.fog.nearM/farM` = 0.65/2.9 m) is tuned to the close tee framing. The drone view will need its own, much larger fog distances (or a dynamic fog fade during follow/fly-back) — otherwise the whole field renders black once the camera is more than ~3 m from the ball.
+**Ball visibility (M4 finding):** from the tee framing the frustum tops out 3.2° below horizontal — an airborne ball leaves the top of the frame within ~1 frame of launch and is sub-pixel at 160 m. The drone follow is what makes flight watchable; if the ball still reads too small at range, give it a minimum apparent size (screen-space scale by distance).
 **Run & test:** the full shot experience end-to-end; follow has pleasing lag; zero jitter; all camera params in config.
 
 ### M7 — Flow, polish & perf pass
