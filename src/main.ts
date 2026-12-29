@@ -1,17 +1,18 @@
 import * as THREE from 'three';
 import { config } from './config';
 import { parseUrlParams } from './systems/url-params';
+import { createCamera } from './systems/camera';
+import { createStage } from './view/scene';
 import './styles/base.css';
+import './styles/vignette.css';
 import './styles/debug.css';
 
 /**
- * M0 — Scaffold & render loop (PLAN.md §10).
- *
- * Boots an antialiased WebGL renderer on a fullscreen black canvas, keeps the
- * drawing buffer and camera aspect in sync with the viewport, and runs a
- * delta-time-clamped render loop over an empty scene. The visible result is a
- * pure black screen — `?debug=1` (or `config.debug.overlay`) proves it is alive
- * with an FPS / frame-time readout.
+ * Entry point. M0 built the scaffold (antialiased renderer on a fullscreen black
+ * canvas, delta-clamped render loop, `?debug=1` readout); M1 adds the tee stage
+ * (PLAN.md §10): striped field fading into black fog, dimpled toon ball on a
+ * tee with a blob shadow, CSS vignette, and camera framing driven entirely by
+ * `config.camera.initial`. The camera is static in M1.
  */
 
 // Render-loop constants — NOT gameplay tunables (those live in config.ts).
@@ -29,6 +30,8 @@ const MIN_VIEWPORT_PX = 1;
 interface DebugReadout {
   readonly fps: HTMLElement;
   readonly frameMs: HTMLElement;
+  readonly calls: HTMLElement;
+  readonly triangles: HTMLElement;
 }
 
 function requireElement<T extends HTMLElement>(id: string): T {
@@ -44,6 +47,13 @@ function boot(): void {
   const urlParams = parseUrlParams();
   const showDebugOverlay = config.debug.overlay || urlParams.debug;
 
+  // Vignette strength (PLAN.md §7): one config number -> one CSS custom property
+  // that styles/vignette.css reads for the radial-gradient overlay.
+  document.documentElement.style.setProperty(
+    '--vignette-strength',
+    String(config.camera.vignette.strength),
+  );
+
   // --- Renderer -----------------------------------------------------------
   const renderer = new THREE.WebGLRenderer({
     canvas,
@@ -53,10 +63,9 @@ function boot(): void {
   });
   renderer.setClearColor(CLEAR_COLOR, 1);
 
-  // --- Scene & camera -----------------------------------------------------
-  // Deliberately empty in M0: scene contents and camera framing arrive with M1.
-  const scene = new THREE.Scene();
-  const camera = new THREE.PerspectiveCamera(config.camera.initial.fov, 1, 0.1, 1000);
+  // --- Scene & camera (M1: tee stage, framed from config.camera.initial) ---
+  const stage = createStage();
+  const camera = createCamera(1);
 
   // --- Viewport / resize --------------------------------------------------
   let viewportWidth = 0;
@@ -88,16 +97,12 @@ function boot(): void {
     debugReadout = {
       fps: requireElement<HTMLElement>('debug-fps'),
       frameMs: requireElement<HTMLElement>('debug-frame-ms'),
+      calls: requireElement<HTMLElement>('debug-calls'),
+      triangles: requireElement<HTMLElement>('debug-tris'),
     };
   }
   let debugWindowSeconds = 0;
   let debugWindowFrames = 0;
-
-  // --- Per-frame simulation tick -----------------------------------------
-  /** Advances time-dependent game logic by `dt` seconds. Empty until M1. */
-  const tick = (_dt: number): void => {
-    // M1+: scene updates. M3+: state machine tick.
-  };
 
   // --- Render loop --------------------------------------------------------
   // Allocation-free hot path: numbers only, plus textContent writes at most twice
@@ -110,9 +115,9 @@ function boot(): void {
     if (frameSeconds < 0) frameSeconds = 0; // rAF timestamp can precede boot's performance.now()
 
     const dt = frameSeconds > MAX_DELTA_SECONDS ? MAX_DELTA_SECONDS : frameSeconds;
-    tick(dt);
+    stage.update(dt);
 
-    renderer.render(scene, camera);
+    renderer.render(stage.scene, camera);
 
     if (debugReadout !== null) {
       debugWindowSeconds += frameSeconds;
@@ -120,6 +125,9 @@ function boot(): void {
       if (debugWindowSeconds >= DEBUG_SAMPLE_SECONDS) {
         debugReadout.fps.textContent = (debugWindowFrames / debugWindowSeconds).toFixed(0);
         debugReadout.frameMs.textContent = ((debugWindowSeconds * 1000) / debugWindowFrames).toFixed(1);
+        // renderer.info.render holds the just-rendered frame's totals (autoReset is on).
+        debugReadout.calls.textContent = String(renderer.info.render.calls);
+        debugReadout.triangles.textContent = String(renderer.info.render.triangles);
         debugWindowSeconds = 0;
         debugWindowFrames = 0;
       }

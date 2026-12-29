@@ -15,11 +15,18 @@
   <body>
     <canvas id="game-canvas" aria-label="Golf Hackers game view"></canvas>
 
-    <!-- FPS / frame-time readout. Shown only with ?debug=1 (or config.debug.overlay). -->
+    <!-- Static vignette overlay; strength comes from config.camera.vignette.strength via --vignette-strength. -->
+    <div id="vignette" class="vignette" aria-hidden="true"></div>
+
+    <!-- FPS / frame-time / draw-call readout. Shown only with ?debug=1 (or config.debug.overlay). -->
     <div id="debug-overlay" class="debug-overlay" aria-hidden="true" hidden>
       <span class="debug-metric"><span id="debug-fps" class="debug-value">--</span> FPS</span>
       <span class="debug-sep">·</span>
       <span class="debug-metric"><span id="debug-frame-ms" class="debug-value">--</span> ms</span>
+      <span class="debug-sep">·</span>
+      <span class="debug-metric"><span id="debug-calls" class="debug-value">--</span> calls</span>
+      <span class="debug-sep">·</span>
+      <span class="debug-metric"><span id="debug-tris" class="debug-value">--</span> tris</span>
     </div>
 
     <script type="module" src="/src/main.ts"></script>

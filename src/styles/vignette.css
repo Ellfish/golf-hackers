@@ -1,2 +1,15 @@
-/* Static vignette overlay: radial-gradient, strength from config.camera.vignette.strength (M1). */
-/* Stub created with the M0 scaffold (PLAN.md §2) — no rules yet. */
+/* Static vignette overlay (M1): a CSS radial gradient above the canvas and below
+   the UI. The edge darkness is driven by config.camera.vignette.strength, which
+   main.ts writes into the --vignette-strength custom property on :root. */
+
+.vignette {
+  position: fixed;
+  inset: 0;
+  z-index: 10;
+  pointer-events: none;
+  background: radial-gradient(
+    ellipse 72% 72% at 50% 50%,
+    rgba(0, 0, 0, 0) 50%,
+    rgba(0, 0, 0, var(--vignette-strength, 0.35)) 100%
+  );
+}
