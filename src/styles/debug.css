@@ -1,0 +1,37 @@
+/* Debug HUD: FPS + frame time, shown only with ?debug=1 (toggled in src/main.ts). */
+
+.debug-overlay {
+  position: fixed;
+  top: max(10px, env(safe-area-inset-top));
+  left: max(10px, env(safe-area-inset-left));
+  z-index: 100;
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  padding: 7px 11px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 10px;
+  background: rgba(0, 0, 0, 0.62);
+  color: rgba(255, 255, 255, 0.6);
+  font-family: ui-monospace, 'Cascadia Mono', 'Segoe UI Mono', Consolas, monospace;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  white-space: nowrap;
+  pointer-events: none;
+  user-select: none;
+}
+
+.debug-overlay[hidden] {
+  display: none;
+}
+
+.debug-value {
+  color: #7dff8a;
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.debug-sep {
+  color: rgba(255, 255, 255, 0.3);
+}
