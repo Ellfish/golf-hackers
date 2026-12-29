@@ -62,6 +62,8 @@ READY ──any key/tap──▶ SWING ──timer expires──▶ IMPACT ─�
 
 **The ball IS the target.** A thin ring around the ball marks the target edge; a faint inner ring marks the good zone; a small centre ring marks the sweet spot. All diegetic (world-space, billboarded), sizes in config as % of ring radius.
 
+**Ring size (M1 finding):** at the current framing the teed ball spans ~12% of viewport height; a target-ring radius up to ~2.75× the ball radius keeps the whole target in the middle third on desktop and inside the width on a 390 px portrait phone. M2 adds that radius multiple as a config key.
+
 **Crosshair dynamics** — fixed 120Hz substeps (deterministic under frame jitter):
 
 ```
@@ -149,7 +151,7 @@ v₀ = √(2·g·A) / sin θ        // launch speed
 
 Everything in config (§9). Defaults are first guesses — this is the block the brief expects to refine by eye.
 
-- **Initial framing:** `pos (0, 1.5, 5.2)` behind the teed ball, `lookAt (0, 0.9, −8)`, `fov 52°`. Ball centre-frame, field sweeping away behind it.
+- **Initial framing (refined in M1):** `pos (0, 0.25, 0.55)`, `lookAt (0, 0.0475, 0)` (the teed ball's centre), `fov 34°`, `near 0.05 m` — a long-lens look ~0.6 m behind/above the ball, ball centre-frame with the field sweeping away behind. The original first guess (5.2 m back, 52°) rendered the 43 mm ball ~8 px tall; the refined framing puts ball + M2 rings across the middle third.
 - **Drone follow:** after `follow.delaySeconds` (0.45 s — "let the ball start flying before the camera moves"), chase target = ball + `offset (0, 3.5, 10)` (behind/above). Position and lookAt smoothed with frame-rate-independent damped lerp: `x += (target − x) · (1 − e^(−k·dt))`, `posStiffness 3.0`, `lookStiffness 4.5`. FOV eases 52°→55°.
 - **Fly-back** (decision #4): after RESULT, animate back to the initial framing over ~1.5 s, eased in-out cubic — a graceful walk back to the tee.
 - **Vignette:** CSS radial-gradient overlay, strength 0.35, static. No DoF, no exposure adaptation.
@@ -235,6 +237,8 @@ export interface GameConfig {
 
 Brief's seven configurables → `clubs[].maxCarryM / maxApexM` (1), `zones.*BandPct / missBandPct` (2), `zones.perfectRadiusPct` (3), `zones.goodRadiusPct` (4), `swing.timerSeconds` (5), `camera.*` (6), `anim.*` (7). Plus URL overrides: `?debug=1` (FPS, crosshair x/y, zone, computed shot), `?seed=n` (deterministic drift + start), `?zone=shank` (force a final crosshair position — the test harness).
 
+The live schema has grown past this sketch: M1 added a `scene` block (fog, light/toon, ground, ball, tee, shadow) and `camera.nearM/farM`. Treat `src/config.ts` as the authoritative schema; this section is the map of intent.
+
 ## 10. Milestones
 
 Each milestone ends runnable, committed, and testable.
@@ -273,6 +277,7 @@ Club head (face + shaft stub fading halfway) sweeps in from the bottom of screen
 ### M6 — Drone camera
 **Goal:** the ride.
 After `follow.delaySeconds`, damped chase (configurable stiffness/offset/FOV); after the result hold, animated fly-back to the tee framing.
+**Fog note (M1 finding):** M1's fog (`scene.fog.nearM/farM` = 0.65/2.9 m) is tuned to the close tee framing. The drone view will need its own, much larger fog distances (or a dynamic fog fade during follow/fly-back) — otherwise the whole field renders black once the camera is more than ~3 m from the ball.
 **Run & test:** the full shot experience end-to-end; follow has pleasing lag; zero jitter; all camera params in config.
 
 ### M7 — Flow, polish & perf pass
