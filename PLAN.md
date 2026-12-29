@@ -262,6 +262,7 @@ Any key/tap starts the swing; timer bar drains; random crosshair start; drift ac
 ### M4 — Ball flight & outcome
 **Goal:** the payoff.
 Impact model implemented (zones → carry/apex/dir/curve/roll + noise), launch solver, flight integration, trail, landing + roll with per-outcome friction, top-right counters (distance counts up through flight and roll; apex counts up and latches), label persists. Camera still static.
+**Phase 1 prerequisite:** lock the §6.2 outcome tables into `config.ts` before this milestone starts (carry/apex percentages, roll class, start-direction and curve bounds, per-outcome friction) — §9 currently names only `rollFriction`, `bulgeDegPerRadius` and `curveAccelPerRadius`, and M4 must not invent table numbers in code.
 **Run & test:** seeded shots from every zone produce visibly distinct shapes (hook curls left, slice right, top runs low, chunk pops and dies, shank rockets right, whiff nothing); counters behave.
 
 ### M5 — Club & impact animation
