@@ -89,8 +89,10 @@ const VERTEX_SHADER = /* glsl */ `
 
 const FRAGMENT_SHADER = /* glsl */ `
   uniform vec3 uColor;
+  uniform vec3 uInkColor;
   uniform float uEdgeSoftness;
   uniform float uGlowStrength;
+  uniform float uInkStrength;
 
   varying float vAlpha;
   varying float vSide;
@@ -99,12 +101,17 @@ const FRAGMENT_SHADER = /* glsl */ `
     if (vAlpha <= 0.002) discard;
 
     float t = abs(vSide);
+    vec3 col = uColor;
     float alpha;
     if (t <= 1.0) {
       // Core: solid at the centre line, feathering to 0 at the edge over the
       // outer uEdgeSoftness fraction of the half-width.
       float soft = clamp(uEdgeSoftness, 0.0, 1.0);
       alpha = 1.0 - smoothstep(1.0 - soft, 1.0, t);
+      // M9 ink edge: the outer rim of the core tints toward the ink colour —
+      // a subtle darker edge that keeps the white ribbon legible on the M9 sky
+      // (the ribbon was designed for the black void).
+      col = mix(uColor, uInkColor, uInkStrength * smoothstep(max(0.0, 1.0 - soft - 0.12), 1.0, t));
     } else {
       // Glow skirt outside the core: smooth quadratic falloff, scaled by the
       // segment's own brightness so the newest segment blooms hardest.
@@ -113,7 +120,7 @@ const FRAGMENT_SHADER = /* glsl */ `
     }
     alpha *= vAlpha;
     if (alpha <= 0.002) discard;
-    gl_FragColor = vec4(uColor, alpha);
+    gl_FragColor = vec4(col, alpha);
     #include <colorspace_fragment>
   }
 `;
@@ -183,8 +190,10 @@ export function createTrailView(buffer: TrailBuffer): TrailView {
     uViewport: { value: new THREE.Vector2(1, 1) },
     uWidthPx: { value: trailCfg.widthPx },
     uColor: { value: new THREE.Color(trailCfg.color) },
+    uInkColor: { value: new THREE.Color(trailCfg.inkColor) },
     uEdgeSoftness: { value: THREE.MathUtils.clamp(trailCfg.edgeSoftness, 0, 1) },
     uGlowStrength: { value: THREE.MathUtils.clamp(trailCfg.glowStrength, 0, 1) },
+    uInkStrength: { value: THREE.MathUtils.clamp(trailCfg.inkStrength, 0, 1) },
   };
 
   const material = new THREE.ShaderMaterial({

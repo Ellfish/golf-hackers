@@ -11,6 +11,7 @@ import { createRng, randomSeed } from './systems/rng';
 import { resolveZoneFixture, type ZoneFixture } from './systems/impact-model';
 import { createBallSim } from './systems/ballistics';
 import { createTrailBuffer } from './systems/trail';
+import { createHoleOut } from './systems/hole-out';
 import { createReadyState } from './states/ready';
 import { createSwingState } from './states/swing';
 import { createImpactState } from './states/impact';
@@ -108,8 +109,8 @@ import './styles/debug.css';
  */
 
 // Render-loop constants - NOT tunables (those live in config.ts, config.render).
-/** Clear colour — pure black (PLAN.md §3). */
-const CLEAR_COLOR = 0x000000;
+/** Clear colour — the M9 sky (was pure black, the M0 void; PLAN.md §3 + §10 "The Hole"). */
+const CLEAR_COLOR = config.scene.sky.color;
 /** Floor for viewport dimensions so aspect maths can never divide by zero. */
 const MIN_VIEWPORT_PX = 1;
 /** Crosshair debug readout precision: < 0.005 rounds to zero so "-0.00" never shows. */
@@ -228,6 +229,14 @@ function boot(): void {
   // M6: the rig carries the drone follow + fly-back (default) or the M4.5 arc debug view (`arcView`).
   const trailBuffer = createTrailBuffer(config.anim.trail.points);
   const stage = createStage(trailBuffer);
+  // M9 hole-out detection (PLAN §10 M9): a bounded flow-layer circle-test on the
+  // ball's rolling/resting ground position — the sim itself is untouched. When it
+  // catches, the ball's DISPLAY pose is tweened into the cup (a trickle + drop)
+  // while ROLL → RESULT → FLY-BACK → re-tee flows on exactly as before; the
+  // re-tee resets this module. Wired below (frame loop + resetBall + spin gate).
+  const holeOut = createHoleOut();
+  /** Display-pose scratch for the drop tween (hot path: never allocated per frame). */
+  const holeOutPose = { x: 0, y: 0, z: 0 };
   const cameraRig = createCameraRig(1, arcView);
   const camera = cameraRig.camera;
   const ballCentreY = stage.ball.teeCentreY;
@@ -280,9 +289,14 @@ function boot(): void {
       stage.resetImpactFx();
     },
     resetBall: (): void => {
+      // M9: a re-tee also clears any hole-out drop (the ball is back on the tee).
+      holeOut.reset();
       stage.resetBall();
     },
     spinBall: (dt: number, vx: number, vz: number): void => {
+      // M9: while the ball is dropping into the cup the roll spin is paused —
+      // the drop tween owns the ball's motion (the sim underneath is untouched).
+      if (holeOut.active) return;
       stage.spinBall(dt, vx, vz);
     },
     freezeTrail: (): void => {
@@ -502,14 +516,31 @@ function boot(): void {
     //    landed → READY).
     transition(current.update(dt));
 
-    // 2. Sync the 3D aiming rig from the crosshair logic state (M4.5: round impact
+    // 2. M9 hole-out detection (flow layer; the sim is untouched): a bounded
+    //    circle-test on the ball's rolling/resting GROUND position. On catch the
+    //    HOLED flourish pops (label system) and the trail fades out — the drop
+    //    tween below takes over the ball's DISPLAY pose while ROLL → RESULT →
+    //    FLY-BACK → re-tee flows on exactly as before (the re-tee resets it).
+    holeOut.update(dt, sim.phase, sim.x, sim.y, sim.z);
+    if (holeOut.consumeCatch()) {
+      stage.freezeTrail();
+      ui.showHoled();
+    }
+
+    // 3. Sync the 3D aiming rig from the crosshair logic state (M4.5: round impact
     //    marker positioned by x/y only — no tilt, it has no orientation).
     stage.setAim(crosshair.x, crosshair.y);
 
-    // 3. Sync the 3D ball + blob shadow from the ball simulation.
-    stage.setBall(sim.x, sim.y, sim.z);
+    // 4. Sync the 3D ball + blob shadow from the ball simulation — except while
+    //    the M9 drop tween owns the pose (the ball trickles into the cup).
+    if (holeOut.active) {
+      holeOut.fillPose(holeOutPose, sim.x, sim.y, sim.z);
+      stage.setBall(holeOutPose.x, holeOutPose.y, holeOutPose.z);
+    } else {
+      stage.setBall(sim.x, sim.y, sim.z);
+    }
 
-    // 4. M2's steering feedback + M3's timer bar exist only while the timer runs.
+    // 5. M2's steering feedback + M3's timer bar exist only while the timer runs.
     const steering = current === swing;
     if (steering) {
       ui.setSteering(steer.x, steer.y);
@@ -521,7 +552,7 @@ function boot(): void {
       ui.setSteering(0, 0);
     }
 
-    // 5. Camera (M6): advance the rig — drone chase / fly-back / arc debug ease — with
+    // 6. Camera (M6): advance the rig — drone chase / fly-back / arc debug ease — with
     //    the live ball position, then push its fog blend and ball apparent scale into
     //    the stage. Allocation-free.
     cameraRig.update(dt, sim.x, sim.y, sim.z);
@@ -530,7 +561,7 @@ function boot(): void {
     stage.update(dt, camera);
     renderer.render(stage.scene, camera);
 
-    // 6. Timer bar anchor: projected from the ball's world position once the
+    // 7. Timer bar anchor: projected from the ball's world position once the
     //    camera matrices are current (after render). One compositor transform.
     if (steering) {
       ui.placeTimerBar(camera, ballCentreY, viewportWidth, viewportHeight);
@@ -602,6 +633,12 @@ function boot(): void {
   };
 
   renderer.setAnimationLoop(frame);
+
+  // ?debug=1 only: a live scene handle for probe scripts (view-graph audits).
+  // Not used by the game; nothing here runs without the debug overlay.
+  if (showDebugOverlay) {
+    (window as unknown as { __gh?: unknown }).__gh = { scene: stage.scene, renderer, camera, stage };
+  }
 }
 
 boot();

@@ -84,6 +84,13 @@ export interface UiOverlay {
   ): void;
   /** Shows the big shot label in `color` with the pop-in (M5: called at the contact instant by IMPACT); it stays visible through FLIGHT / ROLL / RESULT until `hideOutcome`. */
   showOutcome(label: ShotLabel, color: string): void;
+  /**
+   * M9 hole-out flourish: swaps the shot label's text to `ui.holedLabel` in the
+   * gold treatment and replays a soft pop on the word (reuses the label system
+   * exactly — same element, same persistence rules through RESULT → FLY-BACK).
+   * Called by the flow layer when the ball drops into the cup.
+   */
+  showHoled(): void;
   /** Hides the shot label (READY / next swing start). */
   hideOutcome(): void;
   /** Zeroes the distance + apex counters and writes "0" to both (READY). */
@@ -407,11 +414,20 @@ export function createUiOverlay(): UiOverlay {
     showOutcome: (label: ShotLabel, color: string): void => {
       shotWord.textContent = label;
       shotWord.style.color = color;
+      shotWord.classList.remove('is-holed'); // a fresh shot never inherits the HOLED treatment
+      shotLabel.classList.add('is-visible');
+    },
+
+    showHoled: (): void => {
+      shotWord.textContent = config.ui.holedLabel;
+      shotWord.style.color = config.ui.holedColor;
+      shotWord.classList.add('is-holed'); // gold flourish pop (styles/ui.css)
       shotLabel.classList.add('is-visible');
     },
 
     hideOutcome: (): void => {
       shotLabel.classList.remove('is-visible');
+      shotWord.classList.remove('is-holed');
     },
 
     resetCounters: (): void => {

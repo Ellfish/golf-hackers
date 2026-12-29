@@ -329,6 +329,13 @@ export interface UiConfig {
   readyPromptTouch: string;
   /** READY prompt on mouse / keyboard devices (PLAN §4). Never mentions any specific key (R-restart is hidden). */
   readyPromptKey: string;
+  /**
+   * M9 HOLED flourish label (the hole-out moment: the shot label's text swaps to
+   * this in the gold treatment, reusing the label system — PLAN §10 M9).
+   */
+  holedLabel: string;
+  /** M9 HOLED flourish colour (CSS hex, sRGB) — the same gold family as PERFECT. */
+  holedColor: string;
   /** Timer bar colours (M3). */
   timerBar: TimerBarUiConfig;
 }
@@ -491,6 +498,15 @@ export interface AnimConfig {
      * brightness, so the newest — hottest — segment blooms hardest).
      */
     glowStrength: number;
+    /**
+     * M9: dark ink edge on the sky. The white ribbon was designed for the black
+     * void; on the M9 sky its contrast drops, so the outer part of the core
+     * tints toward `inkColor` (a subtle darker edge around the hot core).
+     * 0 = the M8 pure-white core (pre-M9 look).
+     */
+    inkStrength: number;
+    /** M9: trail ink-edge colour (CSS hex, sRGB) — a deep blue that reads against both sky and turf. */
+    inkColor: string;
   };
   /**
    * M8 contact punch: one pooled additive flash quad at the contact point (the ball's
@@ -580,15 +596,250 @@ export interface PhysicsConfig {
   minApexM: number;
 }
 
+/**
+ * The Hole (M9) — sky. One colour owns the horizon: the linear fog dissolves
+ * into it, `scene.background` and the renderer clear colour are it, so the
+ * world fades seamlessly into the sky (was the black void, M0–M8).
+ */
+export interface SkyConfig {
+  /** Sky / fog / background colour (CSS hex, sRGB). M9: was black `#000000`. */
+  color: string;
+}
+
+/**
+ * The Hole (M9) — distant white clouds. A handful of billboard sprites riding
+ * a ring around the hole's midpoint at the far-fog ring, barely drifting.
+ * One instanced draw call; `fog` is off for them (they sit beyond fog-far and
+ * must read against the sky, not dissolve into it).
+ */
+export interface CloudsConfig {
+  /** Master switch (0 count also disables). */
+  enabled: boolean;
+  /** Number of cloud sprites. */
+  count: number;
+  /** Cloud colour (CSS hex, sRGB). */
+  color: string;
+  /** Sprite opacity, 0–1. */
+  opacity: number;
+  /** Ring height above the valley floor, metres. */
+  altitudeM: number;
+  /** Ring centre's downrange z (the hole's midpoint), metres. */
+  ringCentreZM: number;
+  /** Ring radius around the hole's midpoint, metres (the far-fog ring). */
+  ringRadiusM: number;
+  /** Per-sprite ± jitter of the ring radius, metres. */
+  radiusJitterM: number;
+  /** Smallest sprite width, metres. */
+  sizeMinM: number;
+  /** Largest sprite width, metres. */
+  sizeMaxM: number;
+  /** Tangential drift speed along the ring, m/s (barely drifting). */
+  driftSpeedMps: number;
+}
+
+/**
+ * The Hole (M9) — valley terrain (heightfield, visuals only; PLAN §10 terrain
+ * decision: the playable corridor stays EXACTLY flat at y = 0, the physics
+ * plane — all relief lives outside it with smooth blends). Procedural and
+ * deterministic (seeded sines + value noise; no Math.random).
+ */
+export interface TerrainConfig {
+  /** Deterministic seed for the phases of the shared profile curves. */
+  seed: number;
+  /** Grid step of the dense core, metres (coarse graded rings extend to `scene.ground.sizeM`). */
+  denseStepM: number;
+  /** Dense core half width about the corridor axis, metres. */
+  denseHalfXM: number;
+  /** Dense core z range: [minZM, maxZM] (downrange end / behind the tee), metres. */
+  denseMinZM: number;
+  denseMaxZM: number;
+  /** Growth factor per graded ring outside the dense core (reaches `scene.ground.sizeM` in a few rings). */
+  gradeGrowth: number;
+  /** Full height of the valley wall, metres (at the tee end, before steepening). */
+  wallHeightM: number;
+  /** The wall starts rising this far outside the wandering fairway edge, metres. */
+  wallStartM: number;
+  /** Distance over which the wall rises to full height, metres (the valley's blend). */
+  wallBlendM: number;
+  /** Downrange distance where the valley sides start steepening, metres. */
+  steepenFromM: number;
+  /** Wall-height multiplier reached at `steepenFromM + wallBlendM` and beyond (1 = no steepening). */
+  steepenFactor: number;
+  /** Continued rise beyond the wall blend, m per metre (keeps far walls from reading as plateaus). */
+  wallRunSlopeM: number;
+  /** Subtle undulation amplitude outside the corridor, metres (0 = glass-smooth). */
+  undulationAmpM: number;
+  /** Undulation noise cell scale, metres. */
+  undulationScaleM: number;
+  /** Undulations begin this far outside the wandering fairway edge, metres. */
+  undulationEdgeM: number;
+  /** Blend distance of the undulation ramp, metres. */
+  undulationBlendM: number;
+  /** Baked vertex-colour AO strength in the terrain's concavities (PLAN §11: baked only). 0 = off. */
+  aoStrength: number;
+}
+
+/**
+ * The Hole (M9) — grass zones, three deep: fairway (the wandering corridor,
+ * with mower stripes that follow the corridor line) → fringe (a ring of
+ * visibly higher grass) → rough everywhere else. All procedural in the
+ * ground shader; the corridor is the physics plane (exactly flat, y = 0).
+ */
+export interface TurfConfig {
+  /** Half width of the playable corridor about its wandering centreline, metres. */
+  corridorHalfWidthM: number;
+  /** Along-corridor distance where the corridor fades in (behind the tee), metres. */
+  corridorStartM: number;
+  corridorStartBlendM: number;
+  /** Along-corridor distance where the corridor fades out (behind the green), metres. */
+  corridorEndM: number;
+  corridorEndBlendM: number;
+  /** Fairway edge wander: amplitude + wavelengths of two centreline sines, metres / metres. */
+  wanderAmpM: number;
+  wanderScaleAM: number;
+  wanderScaleBM: number;
+  /** Weight of the second wander sine (the first carries 1 − this). */
+  wanderWeightB: number;
+  /** Fine contour variation on the edge: amplitude + wavelength of two edge sines, metres / metres. */
+  edgeAmpAM: number;
+  edgeScaleAM: number;
+  edgeAmpBM: number;
+  edgeScaleBM: number;
+  /** Fringe ring width outside the fairway edge, metres (blends over `fringeBlendM`). */
+  fringeWidthM: number;
+  fringeBlendM: number;
+  /** Rough blend beyond the fringe ring, metres. */
+  roughBlendM: number;
+  /** Width of one mower stripe, metres (stripes run downrange, following the wander). */
+  stripeWidthM: number;
+  /** Fairway stripe colours (CSS hex, sRGB) — the M1 pastel pair, re-homed from `scene.ground`. */
+  fairwayColorA: string;
+  fairwayColorB: string;
+  /** Fringe colour (CSS hex, sRGB) — visibly higher, deeper grass. */
+  fringeColor: string;
+  /** Rough colour (CSS hex, sRGB). */
+  roughColor: string;
+  /** Tuft/mottle noise cell scale, metres. */
+  mottleScaleM: number;
+  /** Fairway mottle strength, 0–1 (subtle). */
+  fairwayMottleStrength: number;
+  /** Fringe tuft strength, 0–1. */
+  fringeTuftStrength: number;
+  /** Rough tuft strength, 0–1 (coarsest). */
+  roughTuftStrength: number;
+}
+
+/**
+ * The Hole (M9) — the green, the cup and the flag. The green is an oval around
+ * the cup centre (painted in the ground shader with its own fine mow pattern);
+ * the cup is a rimmed dark decal at the same centre. Cup placement defaults to
+ * the perfect-shot resting point so a dead-straight PERFECT rolls in (M9's
+ * bounded hole-out detection: PLAN §10).
+ */
+export interface HoleConfig {
+  /** Cup centre (x, z), metres. Default = the perfect-shot resting point (184.90 m, lateral 0). */
+  cupCentreM: readonly [number, number];
+  /** Putting-green oval radii (lateral / downrange), metres. */
+  greenRadiusXM: number;
+  greenRadiusYM: number;
+  /** Fringe collar blending the green into its surroundings, metres. */
+  greenFringeM: number;
+  /** Putting-green colour (CSS hex, sRGB). */
+  greenColor: string;
+  /** Fine mow-pattern stripe width on the green, metres. */
+  greenStripeWidthM: number;
+  /** Fine mow-pattern strength, 0–1. */
+  greenStripeStrength: number;
+  /**
+   * Cup decal radius, metres. HONESTY NOTE: a real cup is 108 mm across
+   * (r = 0.054); at chase distance that is ~5 px, so the cartoon decal is
+   * scaled up to read. `catchRadiusM` is the physics-side catch.
+   */
+  cupRadiusM: number;
+  /** Light rim ring width around the cup decal, metres. */
+  cupRimWidthM: number;
+  /** Cup interior colour (CSS hex, sRGB). */
+  cupColor: string;
+  /** Cup rim colour (CSS hex, sRGB). */
+  cupRimColor: string;
+  /**
+   * Hole-out catch radius, metres: while the ball rolls or rests, a ground
+   * position within this distance of the cup centre drops in. Tuned BELOW the
+   * ±0.6 m lateral scatter of a perfect at the sweet-spot edge (so edge perfects
+   * do NOT hole out) while dead-centre perfects (resting exactly on the cup) do.
+   */
+  catchRadiusM: number;
+  /** Drop tween duration into the cup, ms (a trickle to the lip + a drop). */
+  dropMs: number;
+  /** How far below the ground the ball sinks into the cup, metres (visual only). */
+  dropSinkM: number;
+  /** The flag: pole + waving cloth at the cup (reads from the tee framing + both flight cameras; fog off). */
+  flag: {
+    /** Pole height above the green, metres. */
+    poleHeightM: number;
+    /** Pole radius, metres. */
+    poleRadiusM: number;
+    /** Pole colour (CSS hex, sRGB). */
+    poleColor: string;
+    /** Cloth length (downwind direction), metres. */
+    clothLengthM: number;
+    /** Cloth height, metres. */
+    clothHeightM: number;
+    /** Cloth colour (CSS hex, sRGB) — classic red reads on green + sky. */
+    clothColor: string;
+    /** Cloth sway amplitude at the free edge, metres. */
+    swayAmpM: number;
+    /** Cloth sway frequency, Hz. */
+    swayHz: number;
+  };
+}
+
+/**
+ * The Hole (M9) — instanced low-poly toon trees (2 archetypes, 2 draw calls
+ * total). They line both sides of the wandering corridor with density variation
+ * and clearings, plus a backdrop band behind the green; placed only inside the
+ * visible fog range. Deterministic (seeded placement noise + PRNG jitter).
+ */
+export interface TreesConfig {
+  /** Master switch. */
+  enabled: boolean;
+  /** Placement seed (independent of terrain.seed so the two can be dialled apart). */
+  seed: number;
+  /** Farthest along-corridor distance trees are placed, metres (≈ the visible fog range). */
+  rangeM: number;
+  /** Along-corridor spacing between lining candidates, metres. */
+  spacingM: number;
+  /** Density-noise cell scale, metres (large = broad groves and clearings). */
+  densityScaleM: number;
+  /** Density below this clears the spot (0 = wall-to-wall forest). */
+  densityThreshold: number;
+  /** Lining starts this far outside the wandering fairway edge, metres. */
+  edgeOffsetM: number;
+  /** ± depth jitter of the lining band, metres. */
+  edgeJitterM: number;
+  /** Per-tree scale range (× the archetype's base size). */
+  scaleMin: number;
+  scaleMax: number;
+  /** Per-instance colour jitter strength, 0–0.5 (brightness + hue nudge). */
+  colourJitter: number;
+  /** Backdrop band behind the green: half width / depth beyond green + 12 m, metres. */
+  backdropWidthM: number;
+  backdropDepthM: number;
+  /** Share of the blob archetype (rest are conifers). */
+  blobShare: number;
+}
+
 /** Look of the 3D stage: fog, toon lighting, field, ball, tee, blob shadow (PLAN.md §3, §13). */
 export interface SceneConfig {
   /**
-   * Black linear fog that dissolves the field into the void. Two tuning sets
-   * (M6): the tee fog (`nearM`/`farM`, tuned to the ~0.6 m tee framing) and the
-   * flight fog (`flightNearM`/`flightFarM`, tuned to the drone chase's 10 m+ view).
-   * The camera rig blends tee ↔ flight with the chase (opens over the first
+   * Linear fog that dissolves the field into the sky (M9: the void became the
+   * sky — see `scene.sky`). Two tuning sets (M6): the tee fog (`nearM`/`farM`,
+   * tuned to the ~0.6 m tee framing) and the flight fog
+   * (`flightNearM`/`flightFarM`, tuned to the drone chase's 10 m+ view). The
+   * camera rig blends tee ↔ flight with the chase (opens over the first
    * second of the chase, closes again during FLY-BACK); the arc debug view keeps
-   * the tee fog for the whole shot.
+   * the tee fog for the whole shot. Colours: M0–M8 both dissolved to black
+   * (`#000000`); M9 both dissolve to `scene.sky.color`.
    */
   fog: {
     /** Tee fog: distance from the camera where the field starts dissolving, metres. */
@@ -600,9 +851,12 @@ export interface SceneConfig {
     /** Flight fog (M6): fog-far while the drone chases, metres (the horizon dissolves to black here; ≤ `camera.farM`). */
     flightFarM: number;
   };
+  /** M9 sky (The Hole): one colour for the fog dissolve + background + clear colour. */
+  sky: SkyConfig;
+  /** M9 distant white clouds (one instanced draw call, fog off, barely drifting). */
+  clouds: CloudsConfig;
   /** Toon lighting rig: hemisphere fill + one key light. No shadow maps (PLAN.md §3). */
-  light: {
-    /** Number of hard bands in the toon gradient map. */
+  light: {    /** Number of hard bands in the toon gradient map. */
     toonSteps: number;
     /** Brightness (0–1) of the darkest toon band. */
     toonShadeFloor: number;
@@ -619,23 +873,20 @@ export interface SceneConfig {
     /** Key light position relative to the ball, metres (only the direction matters). */
     sunPosition: Vec3;
   };
-  /** Ground plane: pastel green with mowing stripes (PLAN.md §3, §13). */
+  /**
+   * Ground (M9: the flat plane became the valley heightfield — see `terrain`
+   * and `turf`). `sizeM` keeps the PLAN §12 invariant "ground covers every
+   * shot": it is the terrain footprint's side length (a graded-density
+   * heightfield reaches this far in every direction). `stripeWidthM`,
+   * `stripeAngleDeg` and the stripe colours MOVED to `scene.turf` (stripes now
+   * follow the wandering corridor line, so the fixed angle key is obsolete).
+   */
   ground: {
     /**
-     * Side length of the square ground plane, metres; fog hides the edges.
-     * M6: 300 → 2000 — the flight fog (near 30 / far 190 m) opens the view past
-     * the old ±150 m edge, where a perfect 185 m shot would land on visible void.
-     * Still a 2-triangle plane with the repeating stripe texture (repeat scales with sizeM).
+     * Terrain footprint side length, metres (±sizeM/2 in x and z; fog hides
+     * every edge long before it). Was the flat plane's side (M6: 300 → 2000).
      */
     sizeM: number;
-    /** Width of one mowing stripe, metres. */
-    stripeWidthM: number;
-    /** Stripe direction on the ground, degrees (0 = stripes run downrange, along −Z). */
-    stripeAngleDeg: number;
-    /** Pastel green A (CSS hex, sRGB). */
-    stripeColorA: string;
-    /** Pastel green B (CSS hex, sRGB) — close to A. */
-    stripeColorB: string;
     /**
      * M8: baked ambient-occlusion gradient disc under the tee (texture gradient, PLAN §11 —
      * never a screen-space pass). One soft radial darkening centred on the tee that grounds
@@ -648,6 +899,14 @@ export interface SceneConfig {
       opacity: number;
     };
   };
+  /** M9 valley terrain (visuals only — the corridor stays exactly flat, PLAN §10 terrain decision). */
+  terrain: TerrainConfig;
+  /** M9 grass zones: fairway → fringe → rough, procedural in the ground shader. */
+  turf: TurfConfig;
+  /** M9 instanced forest: corridor lining + backdrop band behind the green. */
+  trees: TreesConfig;
+  /** M9 green + cup + flag + the bounded hole-out catch (PLAN §10 M9). */
+  hole: HoleConfig;
   /** The ball at real scale (PLAN.md §13). */
   ball: {
     /** Ball radius, metres (43 mm diameter ⇒ 0.0215 m). */
@@ -1009,6 +1268,8 @@ export const config: GameConfig = {
       tailOpacity: 0.5, // M4 chosen default: static gradient along the ribbon — oldest point (the in-frame near-tee part at the static M4 camera) at 50% alpha, newest 100%
       edgeSoftness: 0.4, // M8 new key: core feathers to 0 over the outer 40% of the half-width (0 = the M4 hard edge)
       glowStrength: 0.35, // M8 new key: glow-skirt opacity outside the core, scaling with each segment's brightness so the newest segment reads hottest
+      inkStrength: 0.45, // M9 new key: dark ink edge on the sky — pixel probe: white-on-sky core/sky ratio was 1.196 (chase) / 1.224 (arc) at 0; 0.45 gives the ribbon a readable dark rim on the sky (see M9 report)
+      inkColor: '#0d2b40', // M9 new key: trail ink-edge colour — deep blue, reads against sky and turf alike
     },
     // M8 contact punch (new keys): one pooled additive burst quad at the contact point + a brief
     // ball squash. Presentation only — the ball's position still follows the simulation exactly.
@@ -1102,6 +1363,25 @@ export const config: GameConfig = {
       flightNearM: 30, // M6 chosen default (starting guess 40): full-colour turf out to ~30 m from the drone camera
       flightFarM: 190, // M6 chosen default (starting guess 250): fully black at ~190 m — horizon dissolves well inside camera.farM (300)
     },
+    // M9 sky + clouds (The Hole): the fog dissolve, the scene background and the
+    // renderer clear colour all share scene.sky.color (was black, M0–M8). Clouds
+    // are a handful of billboard sprites on a ring at the far-fog distance.
+    sky: {
+      color: '#a9d7f2', // M9 changed value (colour of the void): #000000 → '#a9d7f2' soft sky blue
+    },
+    clouds: {
+      enabled: true, // M9 new key: distant clouds on/off
+      count: 7, // M9 new key: cloud sprite count (one instanced draw call)
+      color: '#ffffff', // M9 new key: cloud colour (subtle white)
+      opacity: 0.85, // M9 new key: sprite opacity, 0–1
+      altitudeM: 70, // M9 new key: ring height above the valley floor, metres
+      ringCentreZM: -110, // M9 new key: ring centre's downrange z, metres (the hole's midpoint)
+      ringRadiusM: 235, // M9 new key: ring radius around the hole's midpoint, metres (beyond flight fog far 190 — fog is off for clouds)
+      radiusJitterM: 25, // M9 new key: per-sprite ± ring-radius jitter, metres
+      sizeMinM: 45, // M9 new key: smallest sprite width, metres
+      sizeMaxM: 85, // M9 new key: largest sprite width, metres
+      driftSpeedMps: 1.2, // M9 new key: tangential drift along the ring, m/s (barely drifting)
+    },
     light: {
       toonSteps: 4, // M8 changed value: 3 → 4 — an extra band so the normal-mapped dimples read as curved surfaces at the ~100 px close-up
       toonShadeFloor: 0.42, // M8 changed value: 0.35 → 0.42 — a brighter floor lifts the dark band so the ball's shadow side keeps detail on screen
@@ -1113,14 +1393,108 @@ export const config: GameConfig = {
       sunPosition: [1.4, 2.2, 1.5], // chosen default: upper right, slightly in front of the ball
     },
     ground: {
-      sizeM: 2000, // M6 changed value: 300 → 2000 — the flight fog opens the view past the old ±150 m edge; ±1000 m keeps every shot (perfect ≈ 185 m) on turf. Still 2 triangles; texture repeat scales with sizeM
-      stripeWidthM: 3.0, // user decision (2026-12-29): realistic fairway-scale stripes, metres wide (~70 ball diameters) — was 0.12 (toy-scale); wandering stripe direction comes with the full hole build
-      stripeAngleDeg: 0, // chosen default: stripes run straight downrange
-      stripeColorA: '#a3e4a1', // chosen default: pastel green A
-      stripeColorB: '#96d995', // chosen default: pastel green B (close to A)
+      sizeM: 2000, // M9 RE-HOMED key: terrain footprint side (±1000 m in x and z via a graded-density heightfield; was the flat plane's side). PLAN §12 invariant "ground covers every shot" holds — see tests/camera.test.ts
       teeAo: {
         radiusM: 0.9, // M8 new key: AO disc radius (~42 ball diameters — grounds the tee area without reading as a dirt patch)
         opacity: 0.16, // M8 new key: peak baked-AO opacity at the tee; 0 = off
+      },
+    },
+    // M9 valley terrain (new keys): a shallow valley around the flat corridor —
+    // walls rise outside the wandering fairway edge (start + blend), steepen toward
+    // the distance, with seeded undulations and baked vertex AO. Deterministic:
+    // seeded sines + value noise (terrain.seed), no Math.random.
+    terrain: {
+      seed: 11, // M9 new key: phase seed of the shared profile curves (corridor wander/edge + noise)
+      denseStepM: 3, // M9 new key: dense-core grid step, metres (triangle budget: see §12)
+      denseHalfXM: 120, // M9 new key: dense core half width about the corridor axis, metres
+      denseMinZM: -300, // M9 new key: dense core downrange end, metres (past fog far — everything farther is sky)
+      denseMaxZM: 35, // M9 new key: dense core end behind the tee, metres
+      gradeGrowth: 1.3, // M9 new key: per-ring growth of the graded outer rings (reaches ground.sizeM in ~9 rings)
+      wallHeightM: 9, // M9 new key: full valley-wall height at the tee end, metres (shallow)
+      wallStartM: 2, // M9 new key: wall rise starts this far outside the wandering fairway edge, metres
+      wallBlendM: 70, // M9 new key: distance over which the wall reaches full height, metres
+      steepenFromM: 80, // M9 new key: downrange distance where the sides start steepening, metres
+      steepenFactor: 1.2, // M9 new key: wall-height multiplier far downrange (2.2 ⇒ ≈20 m walls behind the green)
+      wallRunSlopeM: 0.02, // M9 new key: continued rise beyond the wall blend, m per metre
+      undulationAmpM: 0.5, // M9 new key: subtle relief amplitude outside the corridor, metres
+      undulationScaleM: 26, // M9 new key: undulation noise cell scale, metres
+      undulationEdgeM: 3, // M9 new key: undulations begin this far outside the fairway edge, metres
+      undulationBlendM: 14, // M9 new key: blend distance of the undulation ramp, metres
+      aoStrength: 0.4, // M9 new key: baked vertex-colour AO in the terrain's dips (PLAN §11 — baked only); 0 = off
+    },
+    // M9 grass zones (new keys): fairway (the wandering corridor + corridor-following
+    // mower stripes) → fringe (visibly higher grass ring) → rough. Colours A/B are the
+    // M1 pastel pair re-homed from scene.ground (same values).
+    turf: {
+      corridorHalfWidthM: 27, // M9 new key: playable corridor half width about the wandering centreline, metres (the physics plane)
+      corridorStartM: 0, // M9 new key: corridor fade-in along the hole, metres (0 = the tee; rough behind the tee)
+      corridorStartBlendM: 10, // M9 new key: corridor fade-in blend, metres
+      corridorEndM: 206, // M9 new key: corridor fade-out distance, metres (just past the green; rough behind it)
+      corridorEndBlendM: 16, // M9 new key: corridor fade-out blend, metres
+      wanderAmpM: 9, // M9 new key: fairway edge wander amplitude, metres (peak offset of the centreline)
+      wanderScaleAM: 60, // M9 new key: wander sine A wavelength, metres
+      wanderScaleBM: 37, // M9 new key: wander sine B wavelength, metres
+      wanderWeightB: 0.38, // M9 new key: weight of wander sine B (A carries 1 − this)
+      edgeAmpAM: 1.6, // M9 new key: fine edge contour sine A amplitude, metres
+      edgeScaleAM: 21, // M9 new key: fine edge sine A wavelength, metres
+      edgeAmpBM: 0.9, // M9 new key: fine edge contour sine B amplitude, metres
+      edgeScaleBM: 11, // M9 new key: fine edge sine B wavelength, metres
+      fringeWidthM: 2.6, // M9 new key: fringe ring width outside the fairway edge, metres
+      fringeBlendM: 1.4, // M9 new key: fairway→fringe blend distance, metres
+      roughBlendM: 2.2, // M9 new key: fringe→rough blend distance, metres
+      stripeWidthM: 3.0, // M9 RE-HOMED key: scene.ground.stripeWidthM 3.0 (user decision, unchanged value) — stripes run downrange and FOLLOW the corridor's wander (scene.ground.stripeAngleDeg 0 removed: obsolete)
+      fairwayColorA: '#a3e4a1', // M9 RE-HOMED key: scene.ground.stripeColorA (same value)
+      fairwayColorB: '#96d995', // M9 RE-HOMED key: scene.ground.stripeColorB (same value)
+      fringeColor: '#8cc978', // M9 new key: fringe colour — visibly higher, deeper grass
+      roughColor: '#6faa68', // M9 new key: rough colour — darker, less saturated
+      mottleScaleM: 1.7, // M9 new key: tuft/mottle noise cell scale, metres
+      fairwayMottleStrength: 0.05, // M9 new key: fairway mottle strength, 0–1 (subtle)
+      fringeTuftStrength: 0.18, // M9 new key: fringe tuft strength, 0–1
+      roughTuftStrength: 0.26, // M9 new key: rough tuft strength, 0–1 (coarsest)
+    },
+    // M9 instanced forest (new keys): 2 archetypes (blob / conifer), 2 draw calls total,
+    // fog-culled visually — placed only inside the visible fog range.
+    trees: {
+      enabled: true, // M9 new key: forest on/off
+      seed: 7, // M9 new key: placement seed (density noise + jitter; terrain.seed is separate)
+      rangeM: 245, // M9 new key: farthest tree distance, metres (≈ the visible fog range; farther trees would never be seen)
+      spacingM: 5.5, // M9 new key: along-corridor lining spacing, metres
+      densityScaleM: 34, // M9 new key: density-noise cell scale, metres (groves + clearings)
+      densityThreshold: 0.38, // M9 new key: density below this clears the spot (0 = wall-to-wall)
+      edgeOffsetM: 4, // M9 new key: lining starts this far outside the fairway edge, metres
+      edgeJitterM: 6, // M9 new key: ± depth jitter of the lining band, metres
+      scaleMin: 0.8, // M9 new key: per-tree minimum scale (× archetype base)
+      scaleMax: 1.35, // M9 new key: per-tree maximum scale
+      colourJitter: 0.18, // M9 new key: per-instance colour jitter, 0–0.5
+      backdropWidthM: 55, // M9 new key: backdrop band half width behind the green, metres
+      backdropDepthM: 26, // M9 new key: backdrop band depth beyond green + 12 m, metres
+      blobShare: 0.62, // M9 new key: share of the blob archetype (rest conifers)
+    },
+    // M9 green + cup + flag + the bounded hole-out catch (new keys; PLAN §10 M9).
+    hole: {
+      cupCentreM: [0, -184.9], // M9 new key: cup centre (x, z) — the perfect-shot resting point (160 m carry + 24.9 m roll, deterministic)
+      greenRadiusXM: 13, // M9 new key: green oval lateral radius, metres
+      greenRadiusYM: 9.5, // M9 new key: green oval downrange radius, metres
+      greenFringeM: 2.2, // M9 new key: green collar blend, metres
+      greenColor: '#b4ec96', // M9 new key: putting-green colour (lighter, finer than the fairway)
+      greenStripeWidthM: 1.6, // M9 new key: fine mow-pattern stripe width on the green, metres (diagonal, subtle)
+      greenStripeStrength: 0.1, // M9 new key: fine mow-pattern strength, 0–1
+      cupRadiusM: 0.3, // M9 new key: cup decal radius, metres (HONESTY: real cup r = 0.054 — cartoon-scaled ~5.6× to read at chase distance; the physics catch below stays honest)
+      cupRimWidthM: 0.09, // M9 new key: light rim ring width, metres
+      cupColor: '#26371c', // M9 new key: cup interior colour (near-black green)
+      cupRimColor: '#dcedc2', // M9 new key: cup rim colour (pale lip)
+      catchRadiusM: 0.35, // M9 new key: hole-out catch radius, metres — below the ±0.6 m scatter of an edge perfect (those must NOT hole out) and above 0 (dead-centre perfects DO)
+      dropMs: 480, // M9 new key: drop tween duration into the cup, ms (trickle to the lip + drop)
+      dropSinkM: 0.1, // M9 new key: how far below the ground the ball sinks into the cup, metres (visual only)
+      flag: {
+        poleHeightM: 2.4, // M9 new key: pole height above the green, metres (reads ~17 px tall from the tee framing)
+        poleRadiusM: 0.022, // M9 new key: pole radius, metres
+        poleColor: '#f6f6f2', // M9 new key: pole colour (warm white)
+        clothLengthM: 0.85, // M9 new key: flag cloth length, metres
+        clothHeightM: 0.55, // M9 new key: flag cloth height, metres
+        clothColor: '#d94f45', // M9 new key: flag cloth colour — classic red reads on green + sky
+        swayAmpM: 0.09, // M9 new key: cloth sway amplitude at the free edge, metres
+        swayHz: 1.1, // M9 new key: cloth sway frequency, Hz
       },
     },
     ball: {
@@ -1174,6 +1548,9 @@ export const config: GameConfig = {
     // in any on-screen surface.
     readyPromptTouch: 'tap to swing',
     readyPromptKey: 'press any key to swing',
+    // M9 hole-out flourish: the shot label swaps to HOLED in the gold treatment when the ball drops in.
+    holedLabel: 'HOLED', // M9 new key: flourish label text (reuses the label system)
+    holedColor: '#ffd84a', // M9 new key: flourish colour — the same gold family as PERFECT
     timerBar: {
       fillColor: '#ffffff', // chosen default: clean white fill on the dark track, readable over turf and void
       pulseColor: '#ffd84a', // chosen default: warm gold while pulsing in the last swing.timerPulseSeconds

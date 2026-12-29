@@ -1,7 +1,9 @@
-/* Static vignette overlay (M1; subtly refined in M8): a CSS radial gradient above the
-   canvas and below the UI. The edge darkness is driven by config.camera.vignette.strength,
-   which main.ts writes into the --vignette-strength custom property on :root. The M8
-   refinement only smooths the gradient's inner falloff (a second stop) — no strength change. */
+/* Static vignette overlay (M1; subtly refined in M8; deep-blue tint in M9): a CSS
+   radial gradient above the canvas and below the UI. The edge darkness is driven
+   by config.camera.vignette.strength, which main.ts writes into the
+   --vignette-strength custom property on :root. The M9 refinement tints the edge
+   darkening toward a deep blue so the vignette belongs to the sky (PLAN §10 "The
+   Hole") instead of the old black void — the strength itself is unchanged. */
 
 .vignette {
   position: fixed;
@@ -10,8 +12,8 @@
   pointer-events: none;
   background: radial-gradient(
     ellipse 72% 72% at 50% 50%,
-    rgba(0, 0, 0, 0) 44%,
-    rgba(0, 0, 0, calc(var(--vignette-strength, 0.35) * 0.35)) 74%,
-    rgba(0, 0, 0, var(--vignette-strength, 0.35)) 100%
+    rgba(6, 14, 34, 0) 44%,
+    rgba(6, 14, 34, calc(var(--vignette-strength, 0.35) * 0.35)) 74%,
+    rgba(6, 14, 34, var(--vignette-strength, 0.35)) 100%
   );
 }

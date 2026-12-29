@@ -2,9 +2,9 @@
 
 A cartoon 3D golf shot simulator for the browser. One input starts the swing; then you herd a glowing impact marker around a drifting crosshair and park it as close to the sweet spot as you can before the timer dies. Where it sits when time runs out decides whether you stripe it, top it, chunk it, slice it, hook it, shank it or whiff it completely — then a drone camera chases the ball downrange, through the bounce and roll, holds the result, and flies home to the tee for the next shot.
 
-Built with Three.js (WebGL2) + TypeScript + Vite. Flat, low-poly cartoon look ("Normal Golf Game" vibe) on a black void. Targets 60 fps on integrated graphics.
+Built with Three.js (WebGL2) + TypeScript + Vite. Flat, low-poly cartoon look ("Normal Golf Game" vibe). Targets 60 fps on integrated graphics.
 
-**Status:** Phase 2 code complete — milestones M0–M7 are done: the full loop (`READY → SWING → IMPACT → FLIGHT → ROLL → RESULT → FLY-BACK → READY`), club sweep + ring flash + label pop, the drone chase camera with flight fog, any-input RESULT skip, animated fly-back, mobile safe-area layout, pause on blur across every state, the perf pass with a one-shot FPS auto-fallback, unit tests and a working production build. **M8 — the art lift (Phase 3) is pending**, along with the feature backlog (club selection, hazards, green + hole + scoring, sound, difficulty ramp). The milestone ladder lives in [`PLAN.md`](PLAN.md) §10.
+**Status:** M0–M8 are done, and **M9 — "The Hole"** (Phase 3) lands the world: the game is no longer a floating field in a void but a real golf hole — a tree-lined wandering fairway in a shallow sky-blue valley, fairway → fringe → rough with corridor-following mower stripes, an oval putting green with cup and flag at the perfect-shot resting point, distant clouds, and a bounded hole-out: roll the ball into the cup and it drops in with a gold **HOLED** flourish, then the normal result → fly-back → re-tee flow. Full scoring (strokes/par/scorecard) stays backlog, along with club selection, hazards, sound and the difficulty ramp. The milestone ladder lives in [`PLAN.md`](PLAN.md) §10.
 
 ## Quick start
 
@@ -49,7 +49,7 @@ Combine them freely, e.g. `/?debug=1&seed=7&zone=perfect&arc=1`.
 
 ## Performance
 
-- Device pixel ratio is capped at `render.pixelRatioCap` (1.5). Budget: 60 fps, average frame < 12 ms, draw calls < 60, triangles < 100k (measured at a 1.5 pixel ratio on an AMD Radeon 780M after the M8 art lift: 3–12 draw calls, ≈ 3–3.6k triangles, mean JS frame time 0.3–3.8 ms, 60 fps vsync-bound; the new burst/dust/AO draw calls only exist while their effect plays).
+- Device pixel ratio is capped at `render.pixelRatioCap` (1.5). Budget: 60 fps, average frame < 12 ms, draw calls < 60, triangles < 100k (measured at a 1.5 pixel ratio on an AMD Radeon 780M after the M9 world build: 9–16 draw calls, ≈ 28.5–32.1k triangles — the graded terrain is ~23k tris and the whole instanced forest ~5.7k — mean JS frame time 0.6–5.2 ms, 60 fps vsync-bound; transient maxima are shader-compile hitches at first contact).
 - **Auto-fallback:** once play has begun, each full `render.fallbackWindowSeconds` (3 s) window of real frame time is averaged. The first window averaging below `render.fallbackMinFps` (50 fps) drops the renderer to `render.fallbackPixelRatio` (1.0) **once for the rest of the session** — it is never restored and never fires twice, even across resizes. A healthy session never triggers it.
 - The hot loop is allocation-free (pooled trail, scratch vectors, DOM text written only on integer changes).
 
@@ -74,15 +74,16 @@ src/
   config.ts          ALL tunables (typed, documented)
   states/            ready, swing, impact, flight, roll, result, flyback + game-state (FSM plumbing)
   systems/           input, gesture-guard, perf-guard, crosshair, impact-model, ballistics, trail,
-                     camera, camera-math, arc-preview, counters, ui, rng, url-params
-  view/              scene, ball, club, ground, marker, rings, trail, burst, dust
+                     camera, camera-math, arc-preview, counters, ui, rng, url-params, hole-out
+  view/              scene, ball, club, ground (valley + turf zones), terrain (shared profile),
+                      trees, sky (clouds), green (flag), marker, rings, trail, burst, dust
   styles/            base, ui, debug, vignette
 tests/               node --test unit tests (impact model, ballistics, states, camera, flow/skip/guard, perf)
 ```
 
 ## Tests
 
-`npm test` runs 87 unit tests straight from the TypeScript sources (Node 24 type stripping, no build step, no browser): impact model + zone fixtures, launch solver / flight / roll determinism, every state transition, club sweep geometry, camera math + rig + drone chase + fly-back, arc debug view, the RESULT skip + double-trigger guard, MISS skipping FLY-BACK, pause/resume of the fly-back and chase clocks, and the perf auto-fallback guard.
+`npm test` runs 93 unit tests straight from the TypeScript sources (Node 24 type stripping, no build step, no browser): impact model + zone fixtures, launch solver / flight / roll determinism, every state transition, club sweep geometry, camera math + rig + drone chase + fly-back, arc debug view, the RESULT skip + double-trigger guard, MISS skipping FLY-BACK, pause/resume of the fly-back and chase clocks, and the perf auto-fallback guard. (M9 adds no sim/state changes, so the suite is untouched and green.)
 
 ---
 

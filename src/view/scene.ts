@@ -6,8 +6,11 @@ import { createBurstView } from './burst';
 import { createClubView } from './club';
 import { createDustView } from './dust';
 import { createGround } from './ground';
+import { createFlag } from './green';
 import { createMarkerView, type MarkerView } from './marker';
 import { createRings, type RingsView } from './rings';
+import { createClouds } from './sky';
+import { createTrees } from './trees';
 import { createTrailView, type TrailView } from './trail';
 
 /**
@@ -109,8 +112,8 @@ export interface Stage {
   setBallScale(scale: number): void;
 }
 
-/** Void / fog colour — pure black, matching the M0 clear colour (PLAN.md §3). */
-const VOID_COLOR = 0x000000;
+/** Void / fog colour — the M9 sky (was pure black, the M0 void: PLAN.md §3). */
+const SKY_COLOR = config.scene.sky.color;
 /** Gradient-map texture width floor: a toon ramp needs at least two bands. */
 const MIN_TOON_STEPS = 2;
 
@@ -156,15 +159,24 @@ function addLights(scene: THREE.Scene): void {
 export function createStage(trailBuffer: TrailBuffer): Stage {
   const scene = new THREE.Scene();
   scene.name = 'tee-stage';
-  scene.background = new THREE.Color(VOID_COLOR);
+  // M9: the void became the sky — background, clear colour and fog dissolve all share scene.sky.color.
+  scene.background = new THREE.Color(SKY_COLOR);
   // M6: tee fog at boot; main.ts drives fog.near / fog.far from the camera rig's tee ↔ flight blend.
-  const fog = new THREE.Fog(VOID_COLOR, config.scene.fog.nearM, config.scene.fog.farM);
+  const fog = new THREE.Fog(SKY_COLOR, config.scene.fog.nearM, config.scene.fog.farM);
   scene.fog = fog;
   addLights(scene);
 
   const gradientMap = createToonGradientMap(config.scene.light.toonSteps, config.scene.light.toonShadeFloor);
   const { ground, ao } = createGround(gradientMap);
   scene.add(ground, ao);
+
+  // M9 world: the instanced forest, the distant cloud ring and the flag at the cup.
+  const trees = createTrees(gradientMap);
+  scene.add(trees.root);
+  const clouds = createClouds();
+  scene.add(clouds.mesh);
+  const flag = createFlag(gradientMap);
+  scene.add(flag.root);
 
   // M8 landing juice hooks: the ball view detects touchdown from the simulated
   // pose; the stage spawns the pooled dust puff at the exact landing point.
@@ -241,6 +253,9 @@ export function createStage(trailBuffer: TrailBuffer): Stage {
       burst.update(dt);
       burst.mesh.quaternion.copy(camera.quaternion);
       dust.update(dt);
+      // M9 world clocks: the flag's cloth sway + the clouds' drift/billboarding.
+      flag.update(dt);
+      clouds.update(dt, camera);
       if (camera instanceof THREE.PerspectiveCamera) {
         dust.setProjection(
           camera.fov,
