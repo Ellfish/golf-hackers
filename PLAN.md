@@ -132,6 +132,8 @@ Defaults for the 7-Iron (carry 160 m / apex 30 m); every number configurable; wi
 - **Low-face / leading-edge** contact launches **LOWER** — thin shots stay low and run. Extreme: the rim bands (TOP / MISS / CHUNK) per the brief.
 - **Chunk** (ground first): turf strips speed — steep pop-up landing well short; near-total chunks barely get airborne (severity-based shape, decision #5).
 
+**Severity domains (locked pre-M3 in `config.ts`'s `outcomes` block):** severity 0→1 smoothsteps within each region — **good** runs sweet-spot edge → good-ring edge; **graded regions** (thin / high-face / heel / toe) run good ring → band entry; **bands** (top / chunk / slice / shank / hook) run band entry → rim; **perfect** and **miss** are flat. Band boundaries are deliberate cliffs — a ground-first chunk is a qualitatively different strike, not merely a worse high-face one. Roll classes: long / medium / short / tiny / none (`outcomes.rollFrictionScale`).
+
 ### 6.3 From table to trajectory
 
 Carry `C` and apex `A` (metres) come from the club config scaled by the table. Solve the launch vector from a vacuum parabola — deterministic and honours the config numbers exactly:
@@ -268,7 +270,7 @@ Any key/tap starts the swing; timer bar drains; random crosshair start; drift ac
 ### M4 — Ball flight & outcome
 **Goal:** the payoff.
 Impact model implemented (zones → carry/apex/dir/curve/roll + noise), launch solver, flight integration, trail, landing + roll with per-outcome friction, top-right counters (distance counts up through flight and roll; apex counts up and latches), label persists. Camera still static.
-**Phase 1 prerequisite:** lock the §6.2 outcome tables into `config.ts` before this milestone starts (carry/apex percentages, roll class, start-direction and curve bounds, per-outcome friction) — §9 currently names only `rollFriction`, `bulgeDegPerRadius` and `curveAccelPerRadius`, and M4 must not invent table numbers in code.
+**Phase 1 prerequisite (done pre-M3):** the §6.2 outcome tables are locked in `config.ts` as the `outcomes` block (severity domains in §6.2) — M4 consumes them and must not invent table numbers in code.
 **Run & test:** seeded shots from every zone produce visibly distinct shapes (hook curls left, slice right, top runs low, chunk pops and dies, shank rockets right, whiff nothing); counters behave.
 
 ### M5 — Club & impact animation

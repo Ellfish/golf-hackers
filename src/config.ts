@@ -54,6 +54,8 @@ export interface ZonesConfig {
 export interface SwingConfig {
   /** How long the crosshair minigame lasts, seconds. */
   timerSeconds: number;
+  /** Final seconds of the timer in which the bar pulses (PLAN §5). */
+  timerPulseSeconds: number;
   /** Acceleration applied by held keys / drag, radii/s². */
   inputForce: number;
   /** Scale of the layered-sine drift wander, radii/s². */
@@ -292,6 +294,56 @@ export interface SceneConfig {
   };
 }
 
+/** Roll classes (§6.2). M4 scales the club's rollFriction by `outcomes.rollFrictionScale`; 'none' stops on landing. */
+export type RollClass = 'long' | 'medium' | 'short' | 'tiny' | 'none';
+
+/**
+ * Shot shape for one outcome region (PLAN §6.2). Percentages scale the active
+ * club's maxCarryM / maxApexM. Pairs are [at region entry, at the region's
+ * worst point]; severity (§6.2 domains) smoothsteps between them.
+ */
+export interface OutcomeShapeConfig {
+  /** Carry % of club max. */
+  carryPct: readonly [number, number];
+  /** Apex % of club max. */
+  apexPct: readonly [number, number];
+  /** Start direction, degrees; negative = left of downrange. For top/chunk this is a magnitude cap — M4 applies the sign of x. */
+  startDirDeg: readonly [number, number];
+  /** In-flight curve severity 0..1 (magnitude; `curveDir` gives the side). */
+  curve: readonly [number, number];
+  /** Curve side: −1 left, 0 none, +1 right (decision #1 signs). */
+  curveDir: -1 | 0 | 1;
+  /** Roll class. */
+  roll: RollClass;
+}
+
+/**
+ * Outcome tables (PLAN §6.2) — locked by Phase 1 pre-M3. Severity domains:
+ * 'good' runs sweet-spot edge → good-ring edge; graded regions (thin /
+ * highFace / heel / toe) run good ring → band entry; bands (top / chunk /
+ * slice / shank / hook) run band entry → rim; 'perfect' and 'miss' are flat.
+ */
+export interface OutcomesConfig {
+  perfect: OutcomeShapeConfig;
+  good: OutcomeShapeConfig;
+  /** Thin (y > 0 outside the good ring) — labels TOP. */
+  thin: OutcomeShapeConfig;
+  top: OutcomeShapeConfig;
+  miss: OutcomeShapeConfig;
+  /** High-face (y < 0 outside the good ring) — labels CHUNK. */
+  highFace: OutcomeShapeConfig;
+  chunk: OutcomeShapeConfig;
+  /** Heel (x > 0 outside the good ring) — labels SLICE. */
+  heel: OutcomeShapeConfig;
+  slice: OutcomeShapeConfig;
+  shank: OutcomeShapeConfig;
+  /** Toe (x < 0 outside the good ring) — labels HOOK. */
+  toe: OutcomeShapeConfig;
+  hook: OutcomeShapeConfig;
+  /** Roll-friction multipliers per class (M4); 'none' stops dead. */
+  rollFrictionScale: { long: number; medium: number; short: number; tiny: number };
+}
+
 export interface GameConfig {
   /** Club table — starts with one entry: 7 Iron. */
   clubs: ClubConfig[];
@@ -305,6 +357,7 @@ export interface GameConfig {
   camera: CameraConfig;
   anim: AnimConfig;
   physics: PhysicsConfig;
+  outcomes: OutcomesConfig;
   scene: SceneConfig;
   ui: UiConfig;
   /**
@@ -368,6 +421,7 @@ export const config: GameConfig = {
 
   swing: {
     timerSeconds: 3.5, // PLAN default (§6.1 / §9)
+    timerPulseSeconds: 0.5, // PLAN default (§5 — "pulses in the last ~0.5s")
     inputForce: 2.5, // chosen default: radii/s² — with damping 2.0, ~0.7 radii of travel per second of held input
     driftStrength: 0.9, // chosen default: radii/s² — ~36% of inputForce, a real nuisance but heritable
     driftFrequency: 0.45, // chosen default: Hz — base frequency of the three-sine drift per axis
@@ -442,6 +496,24 @@ export const config: GameConfig = {
     bulgeDegPerRadius: 8.0, // chosen default: matches the §6.2 table — heel/toe start 0→±8° at the rim
     curveAccelPerRadius: 3.5, // chosen default: m/s² per unit severity — ≈40 m of bend at full severity on a 7-iron flight
     mistakeNoisePct: 2, // PLAN default (§6.3 / §9)
+  },
+
+  // Outcome tables (§6.2, locked pre-M3; pairs = [region entry, worst]).
+  // Signs per decision #1: heel/slice start LEFT then curve RIGHT; toe/hook mirror; shank hard right.
+  outcomes: {
+    perfect: { carryPct: [100, 100], apexPct: [100, 100], startDirDeg: [0, 0], curve: [0, 0], curveDir: 0, roll: 'long' }, // deterministic max
+    good: { carryPct: [100, 84], apexPct: [100, 88], startDirDeg: [0, 0], curve: [0, 0], curveDir: 0, roll: 'medium' },
+    thin: { carryPct: [85, 55], apexPct: [75, 45], startDirDeg: [0, 0], curve: [0, 0], curveDir: 0, roll: 'long' }, // low runner
+    top: { carryPct: [35, 12], apexPct: [8, 2], startDirDeg: [0, 3], curve: [0, 0.15], curveDir: 0, roll: 'long' }, // mostly roll; startDir = magnitude cap, sign follows x (M4)
+    miss: { carryPct: [0, 0], apexPct: [0, 0], startDirDeg: [0, 0], curve: [0, 0], curveDir: 0, roll: 'none' }, // the whiff
+    highFace: { carryPct: [85, 55], apexPct: [100, 115], startDirDeg: [0, 0], curve: [0, 0], curveDir: 0, roll: 'short' }, // floaty high, short (research)
+    chunk: { carryPct: [18, 5], apexPct: [35, 2], startDirDeg: [0, 3], curve: [0, 0.15], curveDir: 0, roll: 'none' }, // pop-up → dribble (decision #5)
+    heel: { carryPct: [85, 65], apexPct: [95, 85], startDirDeg: [0, -8], curve: [0.15, 0.6], curveDir: 1, roll: 'medium' }, // starts LEFT, curves RIGHT
+    slice: { carryPct: [65, 45], apexPct: [90, 75], startDirDeg: [-5, -10], curve: [0.6, 1], curveDir: 1, roll: 'short' },
+    shank: { carryPct: [20, 8], apexPct: [15, 5], startDirDeg: [25, 35], curve: [0.2, 0.4], curveDir: 1, roll: 'tiny' }, // hard right, low, tiny
+    toe: { carryPct: [88, 70], apexPct: [100, 90], startDirDeg: [0, 8], curve: [0.15, 0.6], curveDir: -1, roll: 'medium' }, // starts RIGHT, curves LEFT
+    hook: { carryPct: [70, 50], apexPct: [95, 80], startDirDeg: [5, 10], curve: [0.6, 1], curveDir: -1, roll: 'short' },
+    rollFrictionScale: { long: 0.7, medium: 1, short: 1.6, tiny: 3 }, // chosen defaults; 'none' stops dead
   },
 
   scene: {
