@@ -31,12 +31,30 @@ import { createCounters } from './counters';
  * `showOutcome`), and its CSS pop transition duration comes from
  * `anim.labelPopMs` through the `--label-pop-ms` custom property set here.
  *
+ * M7 polish (restrained — layout, not an art pass):
+ *   - the shot label is NOT hidden at FLY-BACK enter any more: it stays visible
+ *     and CSS fades it out with a slight rise over the first ~0.3 s of the flight
+ *     home (`#ui-layer[data-state="flyback"] .shot-label.is-visible`), and READY's
+ *     `hideOutcome()` removes it for good. A MISS (RESULT → READY directly) uses
+ *     the base 110 ms fade as the READY prompt fades in (CSS keyframe).
+ *   - `counters.is-settled` is added once per shot, inside RESULT, when the damped
+ *     distance has caught up with the frozen final value (within
+ *     SETTLE_TOLERANCE_M); CSS plays a small counter-settle pulse on the big
+ *     distance number. Reset with `resetCounters()`.
+ *   - safe areas: every HUD element is offset from env(safe-area-inset-*) in CSS
+ *     (base.css defines --safe-*). The timer bar is anchored in viewport pixels
+ *     from the ball's projected ring bottom, so `placeTimerBar` clamps the anchor
+ *     inside the safe area instead (insets + bar size are measured once per
+ *     viewport size through an invisible env() probe — never per frame).
+ *
  * Hot-path discipline: `setSteering`, `updateTimerBar` and `placeTimerBar` do
  * no DOM reads and no layout-triggering writes — only `transform` on
  * compositor-friendly elements and class toggles on change. The anchor position
  * is only written when the projection moves by more than a few hundredths of a
  * pixel. `updateCounters` writes `textContent` only when a displayed whole-metre
- * integer actually changes (at most a few dozen writes per shot).
+ * integer actually changes (at most a few dozen writes per shot) and toggles
+ * `is-settled` once. The only layout reads are the timer-bar / safe-inset
+ * measurements on the first SWING frame after a viewport change.
  */
 
 export type UiState = 'ready' | 'swing' | 'impact' | 'flight' | 'roll' | 'result' | 'flyback';
@@ -98,6 +116,13 @@ const SVG_NS = 'http://www.w3.org/2000/svg';
 
 /** Anchor movement smaller than this (CSS px) is not written to the DOM. */
 const ANCHOR_EPSILON_PX = 0.05;
+
+/**
+ * M7 counter settle: once RESULT is showing and the damped distance is within
+ * this many metres of the frozen final value, the big number gets one small
+ * `is-settled` pulse (CSS). Presentation-only tolerance, not a gameplay value.
+ */
+const SETTLE_TOLERANCE_M = 0.1;
 
 /** Scratch vector for timer-bar projection (module-level: never allocated per frame). */
 const projected = new THREE.Vector3();
@@ -167,6 +192,21 @@ function createReadyPrompt(): HTMLElement {
   media.addEventListener('change', applyWording);
 
   return prompt;
+}
+
+/**
+ * Invisible probe whose padding is the four env(safe-area-inset-*) values, so
+ * ui.ts can read the live insets in pixels for the timer-bar clamp without
+ * duplicating CSS media/notch logic. Appended once; read only on viewport change.
+ */
+function createSafeAreaProbe(): HTMLElement {
+  const probe = document.createElement('div');
+  probe.setAttribute('aria-hidden', 'true');
+  probe.style.cssText =
+    'position:fixed;left:0;top:0;width:0;height:0;visibility:hidden;pointer-events:none;' +
+    'padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) env(safe-area-inset-bottom,0px) env(safe-area-inset-left,0px);';
+  document.body.appendChild(probe);
+  return probe;
 }
 
 /** Builds the overlay UI inside `#ui-layer`. Call once at boot. */
@@ -260,6 +300,23 @@ export function createUiOverlay(): UiOverlay {
   // Counter math (systems/counters.ts): damped toward the targets at anim.counterLerp, apex latched.
   const counters = createCounters(config.anim.counterLerp);
 
+  // --- M7 state cache + timer-bar safe-area measurements ----------------------
+  // `currentState` mirrors layer.dataset.state so updateCounters can test for
+  // RESULT without touching the DOM. The rest is measured at most once per
+  // viewport size inside placeTimerBar (safe insets + bar geometry).
+  let currentState: UiState = 'ready';
+  let settled = false;
+  const safeProbe = createSafeAreaProbe();
+  let measuredWidth = -1;
+  let measuredHeight = -1;
+  let safeLeft = 0;
+  let safeRight = 0;
+  let safeBottom = 0;
+  let timerHalfWidth = 0;
+  let timerHeight = 0;
+  /** Distance the bar hangs below its anchor (the 16 px translateY in ui.css, read from the computed matrix). */
+  let timerDrop = 0;
+
   const lit: Record<Direction, boolean> = { up: false, down: false, left: false, right: false };
   const setLit = (direction: Direction, on: boolean): void => {
     if (lit[direction] === on) return;
@@ -283,7 +340,8 @@ export function createUiOverlay(): UiOverlay {
     },
 
     setState: (state: UiState): void => {
-      if (layer.dataset.state === state) return;
+      if (currentState === state && layer.dataset.state === state) return;
+      currentState = state;
       layer.dataset.state = state;
     },
 
@@ -311,9 +369,30 @@ export function createUiOverlay(): UiOverlay {
       // parallel to the camera, so the ring's bottom edge on screen is the
       // projection of the point one ring radius below the ball centre.
       projected.set(0, ballCentreY, 0).project(camera);
-      const anchorX = (projected.x * 0.5 + 0.5) * viewportWidth;
+      let anchorX = (projected.x * 0.5 + 0.5) * viewportWidth;
       projected.set(0, ballCentreY - config.rings.radiusMultiple * config.scene.ball.radiusM, 0).project(camera);
-      const anchorY = (-projected.y * 0.5 + 0.5) * viewportHeight;
+      let anchorY = (-projected.y * 0.5 + 0.5) * viewportHeight;
+
+      // M7 safe-area clamp: measure the insets + bar geometry once per viewport
+      // size, then keep the whole bar inside the safe rectangle (the ball is
+      // centre-screen, so this only ever matters on extreme aspect ratios).
+      if (viewportWidth !== measuredWidth || viewportHeight !== measuredHeight) {
+        measuredWidth = viewportWidth;
+        measuredHeight = viewportHeight;
+        const probeStyle = getComputedStyle(safeProbe);
+        safeLeft = parseFloat(probeStyle.paddingLeft) || 0;
+        safeRight = parseFloat(probeStyle.paddingRight) || 0;
+        safeBottom = parseFloat(probeStyle.paddingBottom) || 0;
+        timerHalfWidth = timerBar.offsetWidth * 0.5;
+        timerHeight = timerBar.offsetHeight;
+        const transform = getComputedStyle(timerBar).transform;
+        timerDrop = transform !== '' && transform !== 'none' ? new DOMMatrixReadOnly(transform).f : 0;
+      }
+      const minX = safeLeft + timerHalfWidth;
+      const maxX = viewportWidth - safeRight - timerHalfWidth;
+      if (minX <= maxX) anchorX = anchorX < minX ? minX : anchorX > maxX ? maxX : anchorX;
+      const maxY = viewportHeight - safeBottom - timerDrop - timerHeight;
+      if (anchorY > maxY) anchorY = maxY;
 
       if (
         Math.abs(anchorX - lastAnchorX) > ANCHOR_EPSILON_PX ||
@@ -339,6 +418,10 @@ export function createUiOverlay(): UiOverlay {
       counters.reset();
       distanceValue.textContent = '0';
       apexValue.textContent = '0';
+      if (settled) {
+        settled = false;
+        countersEl.classList.remove('is-settled');
+      }
     },
 
     updateCounters: (targetDistanceM: number, latchedApexM: number, dt: number): void => {
@@ -346,6 +429,17 @@ export function createUiOverlay(): UiOverlay {
       // Write only when the displayed whole-metre integer actually changes.
       if (counters.distanceChanged) distanceValue.textContent = String(counters.distanceInt);
       if (counters.apexChanged) apexValue.textContent = String(counters.apexInt);
+      // M7 settle cue: once per shot, inside RESULT, when the damped distance has
+      // caught up with the frozen final value (a whiff's 0 m never pulses).
+      if (
+        !settled &&
+        currentState === 'result' &&
+        targetDistanceM > 0 &&
+        Math.abs(counters.distanceM - targetDistanceM) <= SETTLE_TOLERANCE_M
+      ) {
+        settled = true;
+        countersEl.classList.add('is-settled');
+      }
     },
   };
 }

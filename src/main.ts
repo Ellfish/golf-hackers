@@ -3,6 +3,8 @@ import { config } from './config';
 import { parseUrlParams } from './systems/url-params';
 import { createCameraRig } from './systems/camera';
 import { createInput } from './systems/input';
+import { createPerfGuard } from './systems/perf-guard';
+import { keyGesture, pointerGesture, routeGesture, type GestureEvent } from './systems/gesture-guard';
 import { createCrosshair } from './systems/crosshair';
 import { createUiOverlay } from './systems/ui';
 import { createRng, randomSeed } from './systems/rng';
@@ -80,15 +82,32 @@ import './styles/debug.css';
  *       at FLIGHT enter, tee fog, M4.5 instant cut at READY; the drone chase
  *       does not run. R aborts any state straight to READY (instant tee cut).
  *       Debug HUD gains camera distance, fog and ball-scale readouts.
+ *   M7: flow, polish & perf pass - it's a game:
+ *       - RESULT any-input skip: any fresh keydown / primary pointerdown ends the
+ *         RESULT hold early (states/result.ts). Flying shots still play FLY-BACK;
+ *         MISS (whiff) skips FLY-BACK entirely and goes straight to READY.
+ *       - Double-trigger guard (systems/gesture-guard.ts): raw keydown/pointerdown
+ *         events are classified (fresh vs auto-repeat, primary button, paused) and
+ *         delivered to the active state EXACTLY ONCE - a gesture that skips RESULT
+ *         can never also start the next swing; a held key's auto-repeat never
+ *         starts anything; a skipping pointerdown may latch as the drag pointer
+ *         but never queues a start.
+ *       - Render constants promoted to config.render (pixelRatioCap 1.5,
+ *         maxDeltaSeconds 0.05, debugSampleSeconds 0.5 - same values, were
+ *         MAX_PIXEL_RATIO / MAX_DELTA_SECONDS / DEBUG_SAMPLE_SECONDS here) plus the
+ *         PLAN §12 one-shot FPS auto-fallback (systems/perf-guard.ts): once play has
+ *         begun, a full fallbackWindowSeconds window averaging below fallbackMinFps
+ *         drops the pixel ratio to fallbackPixelRatio for the session.
+ *       - Pause on blur/hide verified across every state (fly-back / chase clocks
+ *         freeze and resume on the same curve; the partial FPS window is discarded)
+ *         and hardened: paused is derived from BOTH window focus and document
+ *         visibility, so a stray focus event on a hidden tab can no longer un-pause
+ *         the game (it only runs when focused AND visible).
+ *       - Debug HUD gains a PXR readout (live renderer pixel ratio, 'fb' after the
+ *         fallback fired).
  */
 
-// Render-loop constants — NOT gameplay tunables (those live in config.ts).
-/** Longest delta a single frame may advance simulation time, seconds. */
-const MAX_DELTA_SECONDS = 0.05;
-/** PLAN.md §12 perf budget: device pixel ratio is capped to protect integrated GPUs. */
-const MAX_PIXEL_RATIO = 1.5;
-/** The debug overlay recomputes FPS / frame time / telemetry over windows of this length, seconds. */
-const DEBUG_SAMPLE_SECONDS = 0.5;
+// Render-loop constants - NOT tunables (those live in config.ts, config.render).
 /** Clear colour — pure black (PLAN.md §3). */
 const CLEAR_COLOR = 0x000000;
 /** Floor for viewport dimensions so aspect maths can never divide by zero. */
@@ -125,6 +144,7 @@ interface DebugReadout {
   readonly camEl: HTMLElement;
   readonly fog: HTMLElement;
   readonly ballScale: HTMLElement;
+  readonly pxr: HTMLElement;
 }
 
 function requireElement<T extends HTMLElement>(id: string): T {
@@ -190,6 +210,12 @@ function boot(): void {
     powerPreference: 'high-performance',
   });
   renderer.setClearColor(CLEAR_COLOR, 1);
+  // M7 perf guard (PLAN §12): measures real frame time once play has begun and
+  // fires ONCE when a full window averages below render.fallbackMinFps. Sticky:
+  // pixelRatioFor() keeps returning the fallback ratio on every later resize.
+  const perf = createPerfGuard(config.render);
+  /** True once play has begun (the first SWING started): the perf guard only measures from here on. */
+  let playBegun = false;
 
   // --- Scene & camera (M1 stage + M2 aiming rig + M4 trail, framed from config.camera.initial) ---
   // M6: the rig carries the drone follow + fly-back (default) or the M4.5 arc debug view (`arcView`).
@@ -298,6 +324,7 @@ function boot(): void {
     if (next === null || next === current) return;
     current.exit();
     current = next;
+    if (current === swing) playBegun = true; // the perf guard starts measuring at the first swing
     current.enter();
   };
   ready.enter(); // initial UI: READY prompt, aim rig hidden, ball re-teed, counters zeroed
@@ -315,7 +342,9 @@ function boot(): void {
     viewportHeight = height;
 
     // Re-read DPR on every resize: moving the window to another display can change it.
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, MAX_PIXEL_RATIO));
+    // The perf guard applies the cap (pixelRatioCap, or the sticky fallbackPixelRatio
+    // once the one-shot fallback has fired).
+    renderer.setPixelRatio(perf.pixelRatioFor(window.devicePixelRatio || 1));
     renderer.setSize(width, height, false); // CSS already pins the canvas to the viewport
     // M6: updates the aspect (retargets an active arc framing; the drone chase is
     // world-space so it simply keeps flying) and the viewport height used by the
@@ -356,36 +385,64 @@ function boot(): void {
       camEl: requireElement<HTMLElement>('debug-cam-el'),
       fog: requireElement<HTMLElement>('debug-fog'),
       ballScale: requireElement<HTMLElement>('debug-ball-scale'),
+      pxr: requireElement<HTMLElement>('debug-pxr'),
     };
   }
   let debugWindowSeconds = 0;
   let debugWindowFrames = 0;
 
-  // --- Gesture listeners (start / abort) ------------------------------------
+  // --- Gesture listeners (start / skip / abort) ------------------------------
   // Registered AFTER createInput(), so systems/input.ts has already seen the same
-  // event for steering: gestures are never consumed. Auto-repeat keydowns are not
-  // fresh gestures (a key held from the last swing or a held R must not roll into
-  // a new swing); the state decides what a fresh key / primary pointerdown means.
+  // event for steering: gestures are never consumed. systems/gesture-guard.ts
+  // classifies each raw event and filters it: paused events, key auto-repeat (a
+  // held key — from the last swing, a held R, or the key that skipped RESULT) and
+  // non-primary mouse buttons never reach a state. A fresh gesture is delivered to
+  // the state active NOW, exactly once: when RESULT skips straight to READY (MISS)
+  // or to FLY-BACK (flying), the state it lands in never sees that same gesture,
+  // so one keypress / tap can never both skip and start the next swing. A
+  // skipping pointerdown still latches in input.ts as the active drag pointer
+  // (the start+steer pattern); latching only steers and never queues a start.
+  const deliverGesture = (gesture: GestureEvent): void => {
+    transition(routeGesture(gesture, paused, current, (state, kind, code) => state.onGesture(kind, code)));
+  };
   window.addEventListener('keydown', (event) => {
-    if (event.repeat || paused) return;
-    transition(current.onGesture('key', event.code));
+    deliverGesture(keyGesture(event.code, event.repeat));
   });
   window.addEventListener('pointerdown', (event) => {
-    if (paused) return;
-    if (event.pointerType === 'mouse' && event.button !== 0) return; // primary button only (matches input.ts)
-    transition(current.onGesture('pointer', ''));
+    deliverGesture(pointerGesture(event.pointerType, event.button));
   });
 
-  // --- Pause on hide / blur (open item #14) ---------------------------------
-  // Everything freezes while paused. If the tab/window comes back mid-timer,
+  // --- Pause on hide / blur (open item #14; hardened in M7) ------------------
+  // Everything freezes while paused: frame() returns before any state, camera or
+  // perf update, and lastTimeMs keeps tracking rAF timestamps so no away time is
+  // ever charged to the first frame back (resync also re-anchors it for the
+  // hidden-tab case where rAF stopped). If the tab/window comes back mid-timer,
   // SWING.onResume restarts that swing (same random start + drift, full timer);
-  // FLIGHT / ROLL / RESULT resume exactly where they stopped.
-  let paused = false;
+  // IMPACT / FLIGHT / ROLL / RESULT / FLY-BACK resume exactly where they stopped —
+  // the fly-back's state clock and the camera rig's ease clock are both frozen
+  // with no time added, so the eased return continues on the same curve.
+  //
+  // M7 fix: pause is derived from BOTH signals (window focus AND document
+  // visibility) instead of two independent set/clear flags. Before, a `focus`
+  // event arriving while the document was still hidden (or a `visibilitychange`
+  // → visible while the window was still blurred) cleared `paused` early; now
+  // the game only runs when it is focused AND visible. Becoming visible again
+  // counts as being back in front of the user (covers browsers that don't fire
+  // `focus` after `visibilitychange`), while a stray `focus` on a hidden tab can
+  // no longer un-pause it. A page booted in a hidden tab starts paused.
+  let windowFocused = true;
+  let documentVisible = !document.hidden;
+  let paused = !documentVisible;
   let lastTimeMs = performance.now();
 
-  const resumeFromPause = (): void => {
-    if (!paused) return;
-    paused = false;
+  const syncPaused = (): void => {
+    const shouldPause = !windowFocused || !documentVisible;
+    if (shouldPause === paused) return;
+    paused = shouldPause;
+    if (paused) {
+      perf.suspend(); // the partial FPS window is discarded: away time never counts as slow frames
+      return;
+    }
     lastTimeMs = performance.now(); // don't charge the away time to the first frame back
     debugWindowSeconds = 0;
     debugWindowFrames = 0;
@@ -393,15 +450,17 @@ function boot(): void {
   };
 
   window.addEventListener('blur', () => {
-    paused = true;
+    windowFocused = false;
+    syncPaused();
   });
-  window.addEventListener('focus', resumeFromPause);
+  window.addEventListener('focus', () => {
+    windowFocused = true;
+    syncPaused();
+  });
   document.addEventListener('visibilitychange', () => {
-    if (document.hidden) {
-      paused = true;
-    } else {
-      resumeFromPause();
-    }
+    documentVisible = !document.hidden;
+    if (documentVisible) windowFocused = true; // visible again = back in front of the user
+    syncPaused();
   });
 
   // --- Render loop --------------------------------------------------------
@@ -416,7 +475,19 @@ function boot(): void {
 
     if (paused) return; // hidden / blurred: freeze simulation and rendering
 
-    const dt = frameSeconds > MAX_DELTA_SECONDS ? MAX_DELTA_SECONDS : frameSeconds;
+    // M7 perf auto-fallback (PLAN §12): feed the REAL frame time once play has
+    // begun. The first full window averaging below render.fallbackMinFps drops the
+    // pixel ratio to render.fallbackPixelRatio — ONCE per session, never restored.
+    // setPixelRatio re-sizes the drawing buffer immediately (same frame).
+    if (perf.feed(frameSeconds, playBegun)) {
+      renderer.setPixelRatio(perf.pixelRatioFor(window.devicePixelRatio || 1));
+      console.info(
+        `[golf-hackers] perf fallback: average FPS below ${config.render.fallbackMinFps} for a full ` +
+          `${config.render.fallbackWindowSeconds} s window — pixel ratio locked to ${renderer.getPixelRatio()} for this session`,
+      );
+    }
+
+    const dt = frameSeconds > config.render.maxDeltaSeconds ? config.render.maxDeltaSeconds : frameSeconds;
 
     // 1. State logic (may transition: SWING expiry → IMPACT → FLIGHT/RESULT at
     //    contact, landing → ROLL, stop → RESULT, hold elapsed → FLY-BACK, fly-back
@@ -476,10 +547,12 @@ function boot(): void {
       );
       debugReadout.fog.textContent = `${cameraRig.fogNear.toFixed(2)} / ${cameraRig.fogFar.toFixed(1)} m`;
       debugReadout.ballScale.textContent = `×${cameraRig.ballScale.toFixed(2)}`;
+      // M7: live renderer pixel ratio; ' fb' once the one-shot perf fallback has fired.
+      debugReadout.pxr.textContent = `${renderer.getPixelRatio().toFixed(2)}${perf.fallenBack ? ' fb' : ''}`;
 
       debugWindowSeconds += frameSeconds;
       debugWindowFrames += 1;
-      if (debugWindowSeconds >= DEBUG_SAMPLE_SECONDS) {
+      if (debugWindowSeconds >= config.render.debugSampleSeconds) {
         debugReadout.fps.textContent = (debugWindowFrames / debugWindowSeconds).toFixed(0);
         debugReadout.frameMs.textContent = ((debugWindowSeconds * 1000) / debugWindowFrames).toFixed(1);
         // renderer.info.render holds the just-rendered frame's totals (autoReset is on).

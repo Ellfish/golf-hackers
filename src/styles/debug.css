@@ -2,8 +2,9 @@
 
 .debug-overlay {
   position: fixed;
-  top: max(10px, env(safe-area-inset-top));
-  left: max(10px, env(safe-area-inset-left));
+  /* M7: offsets from the device safe area (--safe-* from base.css). */
+  top: calc(var(--safe-top) + 10px);
+  left: calc(var(--safe-left) + 10px);
   z-index: 100;
   display: flex;
   flex-direction: column;
@@ -18,7 +19,9 @@
   font-size: 12px;
   font-variant-numeric: tabular-nums;
   line-height: 1;
-  max-width: calc(100vw - 20px);
+  max-width: calc(100vw - var(--safe-left) - var(--safe-right) - 20px);
+  max-height: calc(100vh - var(--safe-top) - var(--safe-bottom) - 20px);
+  overflow: hidden;
   pointer-events: none;
   user-select: none;
 }
@@ -69,4 +72,20 @@
 
 .debug-sep {
   color: rgba(255, 255, 255, 0.3);
+}
+
+/* M7 narrow screens (<= 640 px): the 7-row HUD would wrap to ~190 px tall and bury
+   the play area, so it tightens its type, padding and gaps (measured ~142 px tall at
+   390 px width). ui.css's narrow-screen .debug-on clearance offsets are derived from
+   that height. */
+@media (max-width: 640px) {
+  .debug-overlay {
+    gap: 3px;
+    padding: 6px 8px;
+    font-size: 10px;
+  }
+
+  .debug-value {
+    font-size: 12px;
+  }
 }

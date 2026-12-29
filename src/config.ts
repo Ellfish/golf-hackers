@@ -397,6 +397,37 @@ export interface CameraConfig {
   vignette: { strength: number };
 }
 
+/**
+ * Render loop + device pixel ratio + automatic performance fallback (M7; PLAN §12
+ * perf budget: 60 fps floor, pixelRatio ≤ 1.5, auto-fallback to pixelRatio 1.0).
+ * M7 promotions: `pixelRatioCap`, `maxDeltaSeconds` and `debugSampleSeconds` were
+ * plain constants in main.ts (MAX_PIXEL_RATIO 1.5, MAX_DELTA_SECONDS 0.05,
+ * DEBUG_SAMPLE_SECONDS 0.5) — same values, now tunable here. The three
+ * `fallback*` keys are new in M7.
+ */
+export interface RenderConfig {
+  /** Device pixel ratio cap: the renderer uses min(devicePixelRatio, pixelRatioCap) (PLAN §12: ≤ 1.5). */
+  pixelRatioCap: number;
+  /** Longest delta a single frame may advance simulation time, seconds (clamps dt after a hitch). */
+  maxDeltaSeconds: number;
+  /** Debug overlay FPS / frame-time / telemetry averaging window, seconds (`?debug=1` only). */
+  debugSampleSeconds: number;
+  /**
+   * Auto-fallback trigger: if the average FPS over a full `fallbackWindowSeconds`
+   * window is below this, the session drops to `fallbackPixelRatio`. Only monitored
+   * once play has begun (first SWING). Measured on real frame time (not clamped dt).
+   */
+  fallbackMinFps: number;
+  /** Auto-fallback averaging window length, seconds (tumbling window; a paused/blurred frame is never counted). */
+  fallbackWindowSeconds: number;
+  /**
+   * Device pixel ratio the session drops to when the fallback fires: ONE-SHOT per
+   * session (never re-armed, never restored, so a slow device can't thrash between
+   * ratios on resize). Clamped to `pixelRatioCap` if set higher. 1.0 = CSS pixels.
+   */
+  fallbackPixelRatio: number;
+}
+
 export interface AnimConfig {
   /** Club-face sweep-in duration at impact, ms (M5: SWING expiry → contact; the IMPACT state lasts exactly this long). */
   clubSwingMs: number;
@@ -407,9 +438,10 @@ export interface AnimConfig {
   /** Counter smoothing rate (damped lerp), 1/s (M4). */
   counterLerp: number;
   /**
-   * How long the RESULT state holds the final label + numbers before returning to
-   * READY, seconds. Auto-expire only in M4 (any-input skip + release guard lands in
-   * M7). Replaced the M3 placeholder `outcomeHoldSeconds` (removed in M4).
+   * How long the RESULT state holds the final label + numbers before moving on,
+   * seconds (M7: any fresh keydown / primary pointerdown SKIPS the rest of this
+   * hold: flying shots go straight to FLY-BACK, MISS goes straight to READY).
+   * Replaced the M3 placeholder `outcomeHoldSeconds` (removed in M4).
    */
   resultHoldSeconds: number;
   /** Ball flight trail (M4). */
@@ -623,6 +655,8 @@ export interface GameConfig {
   input: InputConfig;
   camera: CameraConfig;
   anim: AnimConfig;
+  /** Render loop, pixel-ratio cap and the M7 one-shot FPS auto-fallback (PLAN §12). */
+  render: RenderConfig;
   physics: PhysicsConfig;
   outcomes: OutcomesConfig;
   scene: SceneConfig;
@@ -826,7 +860,7 @@ export const config: GameConfig = {
     impactFlashMs: 120, // PLAN default (§9) — M5: ring flash decay
     labelPopMs: 250, // PLAN default (§9) — M5: label pop-in at contact
     counterLerp: 8, // PLAN default (§9)
-    resultHoldSeconds: 2.2, // PLAN default (§4 / §9)
+    resultHoldSeconds: 2.2, // PLAN default (§4 / §9) — M7: any fresh key/pointerdown skips the remainder (fly-back still plays for flying shots; MISS goes straight to READY)
     // M4: M3's placeholder `outcomeHoldSeconds` (1.6 s) is REMOVED — SWING now hands off to FLIGHT → ROLL → RESULT.
     trail: {
       points: 96, // PLAN default (§9)
@@ -836,6 +870,21 @@ export const config: GameConfig = {
       color: '#ffffff', // M4 chosen default: clean white, same family as the ball
       tailOpacity: 0.5, // M4 chosen default: static gradient along the ribbon — oldest point (the in-frame near-tee part at the static M4 camera) at 50% alpha, newest 100%
     },
+  },
+
+  // M7 render loop + perf fallback (PLAN §12). pixelRatioCap / maxDeltaSeconds / debugSampleSeconds are
+  // PROMOTED from main.ts constants (MAX_PIXEL_RATIO 1.5, MAX_DELTA_SECONDS 0.05, DEBUG_SAMPLE_SECONDS 0.5)
+  // — same values, now documented tunables. fallbackMinFps / fallbackWindowSeconds / fallbackPixelRatio are
+  // new in M7: once play has begun (first SWING), average FPS is measured over tumbling fallbackWindowSeconds
+  // windows of REAL frame time; the first full window averaging below fallbackMinFps drops the renderer's
+  // pixel ratio to fallbackPixelRatio for the rest of the session (one-shot, never restored, no thrash).
+  render: {
+    pixelRatioCap: 1.5, // PLAN §12 budget: pixelRatio ≤ 1.5 protects integrated GPUs (was main.ts MAX_PIXEL_RATIO)
+    maxDeltaSeconds: 0.05, // chosen default: dt clamp after a hitch / tab return (was main.ts MAX_DELTA_SECONDS)
+    debugSampleSeconds: 0.5, // chosen default: debug overlay FPS / frame-ms averaging window, ~2 Hz text updates (was main.ts DEBUG_SAMPLE_SECONDS)
+    fallbackMinFps: 50, // M7 chosen default: a full window averaging under 50 fps = sustained dip below the 60 fps floor
+    fallbackWindowSeconds: 3, // M7 chosen default: 3 s of frames (≈180 at 60 fps) before judging
+    fallbackPixelRatio: 1.0, // PLAN §12 auto-fallback target: CSS-pixel rendering (≈2.25× fewer fragments than 1.5 on a 1.5 DPR cap)
   },
 
   physics: {

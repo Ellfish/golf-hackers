@@ -20,7 +20,8 @@ import type { GameContext, GameState, GestureKind } from './game-state';
  *
  * M3's in-state outcome hold (`anim.outcomeHoldSeconds`) is gone: the hold is
  * now the real FLIGHT → ROLL → RESULT sequence, ending with the auto-expiring
- * `anim.resultHoldSeconds` hold in states/result.ts. Any-input skip is M7.
+ * `anim.resultHoldSeconds` hold in states/result.ts (M7: any fresh key /
+ * primary pointerdown skips the rest of that hold).
  *
  * --- R abort ---------------------------------------------------------------
  * A fresh R keydown at ANY point in SWING aborts straight back to READY. main.ts

@@ -6,6 +6,17 @@
   box-sizing: border-box;
 }
 
+/* Device safe-area insets (M7, notches / rounded corners / home indicator) as
+   custom properties: 0px on desktop and any device without insets. index.html
+   sets viewport-fit=cover so the full-bleed canvas reaches the screen edges and
+   the HUD offsets itself from these values instead (ui.css, debug.css). */
+:root {
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-right: env(safe-area-inset-right, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-left: env(safe-area-inset-left, 0px);
+}
+
 html {
   width: 100%;
   height: 100%;

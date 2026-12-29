@@ -22,12 +22,20 @@ import type { GameContext, GameState } from './game-state';
  * and lands here directly. In the arc debug view FLY-BACK hands straight here, so
  * this cut IS the M4.5 instant arc → tee cut.
  *
- * Any fresh keydown (arrows and WASD included — open item #12; browser-reserved
+ * Any fresh keydown (arrows and WASD included - open item #12; browser-reserved
  * keys can't be intercepted and are accepted) or primary pointerdown starts a
  * swing. R is just another any-key start here; it only means "abort" once a
- * swing has started. Key auto-repeat never starts a swing (main.ts filters
- * `event.repeat`), so a key still held from the previous swing — or a held R
- * after an abort — cannot roll straight into the next swing.
+ * swing has started. READY is also where a MISS lands straight from RESULT
+ * (M7: no FLY-BACK for a whiff) and where the animated FLY-BACK ends.
+ *
+ * M7 double-trigger guard: a swing only ever starts from a FRESH gesture —
+ * systems/gesture-guard.ts filters key auto-repeat (`event.repeat`, so a key
+ * still held from the previous swing, a held R after an abort, or the key that
+ * skipped RESULT cannot roll straight into the next swing) and delivers each
+ * gesture to ONE state only (so the keydown / pointerdown that skipped RESULT
+ * into READY is never re-offered here). A pointerdown that skipped RESULT may
+ * still be latched in input.ts as the drag pointer, but latching only steers;
+ * it never queues a start. A new, fresh keydown or pointerdown is required.
  *
  * The start gesture is NOT consumed: systems/input.ts keeps tracking held keys
  * from boot (open item #11 — a key already held applies force on the first

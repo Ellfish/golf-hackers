@@ -947,8 +947,12 @@ test('perfect shot (drone default): tee through IMPACT + the 0.45 s delay, chase
   close(mid.fogNear, lastResult.fogNear + (FOG_TEE_NEAR - lastResult.fogNear) * e, 1e-9, 'mid fly-back fog near follows the eased lerp');
   close(mid.fogFar, lastResult.fogFar + (FOG_TEE_FAR - lastResult.fogFar) * e, 1e-9, 'mid fly-back fog far follows the eased lerp');
 
-  // UI resets at FLY-BACK enter: label hidden, counters zeroed, overlay state 'flyback'.
-  assert.ok(m.log.hiddenLabels.some((x) => x.t === fbStartT), 'label hidden at FLY-BACK enter');
+  // UI resets at FLY-BACK enter: counters zeroed, overlay state 'flyback'. M7 polish: the shot
+  // label is NOT yanked down here — it stays up and CSS fades it out over the first ~0.3 s of
+  // the flight home (`[data-state="flyback"] .shot-label.is-visible`); READY's hideOutcome
+  // removes the class for good.
+  assert.ok(!m.log.hiddenLabels.some((x) => x.t === fbStartT), 'label stays up as FLY-BACK begins (fades via CSS)');
+  assert.ok(m.log.hiddenLabels.some((x) => x.t >= readySample.t - 1e-9), 'label removed at READY');
   assert.ok(m.log.counterResets.some((x) => x.t === fbStartT), 'counters reset at FLY-BACK enter');
   assert.equal(m.log.uiStates.find((x) => x.t === fbStartT)?.state, 'flyback');
 
@@ -1015,28 +1019,37 @@ test('chunk (short flight): the chase still engages after the delay, settles beh
   assert.ok(m.log.ballResets.some((x) => x.t > m.log.flyBackStarts[0]!.t && x.t < ready.t), 'short ball re-teed during fly-back');
 });
 
-test('MISS: camera never leaves the tee through IMPACT → RESULT → FLY-BACK → READY; no chase armed', () => {
+test('MISS (M7): camera never leaves the tee; RESULT hands straight to READY — the stationary FLY-BACK is skipped entirely', () => {
   const m = makeMachine('miss');
   m.gesture('key', 'Space');
   m.stepUntil(() => m.name() === 'IMPACT');
   m.stepUntil(() => m.name() === 'RESULT');
-  m.stepUntil(() => m.name() === 'FLY-BACK');
+  const resultT = m.now();
   m.stepUntil(() => m.name() === 'READY');
   const names = m.log.states.map((x) => x.name);
-  assert.deepEqual(names, ['SWING', 'IMPACT', 'RESULT', 'FLY-BACK', 'READY'], 'MISS skips FLIGHT/ROLL');
+  assert.deepEqual(names, ['SWING', 'IMPACT', 'RESULT', 'READY'], 'MISS skips FLIGHT/ROLL and the stationary FLY-BACK');
   assert.equal(m.log.followArms.length, 0, 'no chase armed for a whiff');
   assert.equal(m.log.arcCalls.length, 0, 'no arc call for a whiff');
+  assert.equal(m.log.flyBackStarts.length, 0, 'no fly-back started for a whiff (nothing left the tee)');
   for (const s of m.log.samples) {
     assert.ok(m.isTeeSample(s), `MISS frame (${s.state}) stays bit-exact on the tee framing + tee fog`);
     assert.equal(s.ballScale, 1, 'MISS: ball scale stays 1');
   }
-  // Fly-back still runs its 1.5 s tee→tee (nothing moves) — camera stays bit-exact.
-  const fbStartT = m.log.flyBackStarts[0]!.t;
+  // Natural expiry still holds RESULT for anim.resultHoldSeconds, then READY on the next frame.
   const readyT = m.log.samples.find((s) => s.state === 'READY')!.t;
-  const fbDuration = readyT - fbStartT;
-  assert.ok(fbDuration >= FLY_SECONDS - 1e-9 && fbDuration <= FLY_SECONDS + DT + 1e-9, 'tee→tee fly-back holds camera.flyBack.seconds');
+  const hold = readyT - resultT;
+  assert.ok(
+    hold >= config.anim.resultHoldSeconds - 1e-9 && hold <= config.anim.resultHoldSeconds + 2 * DT + 1e-9,
+    `MISS RESULT hold ${hold.toFixed(4)} s (anim.resultHoldSeconds = ${config.anim.resultHoldSeconds} s), no 1.5 s fly-back after it`,
+  );
+  assert.equal(m.log.samples.some((s) => s.state === 'FLY-BACK'), false, 'never a FLY-BACK frame');
   assert.equal(m.sim.phase, 'idle');
   assert.deepEqual([m.sim.x, m.sim.y, m.sim.z], [0, BALL_TEE_Y, 0], 'ball still on the tee');
+  // READY is clean and the next shot plays normally.
+  assert.equal(m.log.uiStates[m.log.uiStates.length - 1]!.state, 'ready');
+  assert.ok(m.isTeeSample(m.log.samples[m.log.samples.length - 1]!), 'READY frame is bit-exact tee framing + tee fog');
+  m.gesture('key', 'Space');
+  assert.equal(m.name(), 'SWING', 'next shot starts from READY');
 });
 
 test('R mid-FLIGHT: instant cut to the tee framing + tee fog + clean READY; the next shot plays normally', () => {
@@ -1186,20 +1199,18 @@ test('arc debug view (arcView = true): M4.5 fixed-tee re-aim, no drone chase, te
   close(second.fov, expected.fovDeg, 1e-6, 'second arc shot re-aims the same way');
 });
 
-test('arc debug view + MISS: no re-aim, instant cut at READY, tee fog throughout', () => {
+test('arc debug view + MISS: no re-aim, RESULT → READY directly (M7: no FLY-BACK), tee fog throughout', () => {
   const m = makeMachine('miss', { arcView: true });
   m.gesture('key', 'Space');
   m.stepUntil(() => m.name() === 'RESULT');
-  m.stepUntil(() => m.name() === 'FLY-BACK');
-  m.stepUntil(() => m.name() === 'READY', DT, 10);
+  m.stepUntil(() => m.name() === 'READY', DT, 1000);
   const names = m.log.states.map((x) => x.name);
-  assert.deepEqual(names, ['SWING', 'IMPACT', 'RESULT', 'FLY-BACK', 'READY']);
+  assert.deepEqual(names, ['SWING', 'IMPACT', 'RESULT', 'READY'], 'MISS skips FLY-BACK in the arc view too');
   assert.equal(m.log.arcCalls.length, 0, 'MISS never re-aims');
   assert.equal(m.log.followArms.length, 0);
+  assert.equal(m.log.flyBackStarts.length, 0, 'no fly-back attempted for a whiff');
   for (const s of m.log.samples) assert.ok(m.isTeeSample(s), 'arc view MISS: tee framing + tee fog throughout');
-  // FLY-BACK lasted one frame (no animated fly-back in arc view).
-  const fb = m.log.samples.filter((s) => s.state === 'FLY-BACK');
-  assert.equal(fb.length, 1, 'arc view: FLY-BACK is a single frame before READY');
+  assert.equal(m.log.samples.some((s) => s.state === 'FLY-BACK'), false, 'never a FLY-BACK frame');
 });
 
 test('arc off (default): armFollow drives the chase; previewArc does nothing; Q — both rigs share the same config', () => {

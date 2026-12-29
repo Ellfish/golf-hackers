@@ -2,9 +2,14 @@ import { config } from '../config';
 import type { GameContext, GameState, GestureKind } from './game-state';
 
 /**
- * FLY-BACK state (M6, PLAN.md §4 / §7 / §14 decision #4) — the drone flies home.
+ * FLY-BACK state (M6, PLAN.md §4 / §7 / §14 decision #4; M7 skip rules) - the
+ * drone flies home.
  *
- * Reached when RESULT's hold expires (RESULT → FLY-BACK → READY).
+ * Reached when a FLYING shot's RESULT hold ends - by natural expiry or by the
+ * M7 any-input skip (RESULT → FLY-BACK → READY). A MISS (whiff) never enters
+ * FLY-BACK: it never left the tee, so RESULT hands straight to READY (Phase 1
+ * ruling, PLAN §10 M7). The arc debug view also passes through for one frame
+ * (no animated return - READY's instant cut is the M4.5 handoff).
  *
  *   enter():
  *     - `ctx.startCameraFlyBack()` starts the eased return (systems/camera.ts):
@@ -12,11 +17,15 @@ import type { GameContext, GameState, GestureKind } from './game-state';
  *       left them back to the exact tee framing / tee fog over
  *       `camera.flyBack.seconds` (1.5 s), inOutCubic, landing bit-exactly. It
  *       returns false in the arc debug view (`camera.arcPreview.enabled` /
- *       `?arc=1`), where there is no fly-back animation — the state then hands
+ *       `?arc=1`), where there is no fly-back animation - the state then hands
  *       straight to READY, whose `cutCameraToTee()` is the M4.5 instant cut.
- *     - the UI resets: the shot label hides, the counters zero and hide, and the
- *       overlay enters its 'flyback' state (no prompt, no counters, no steering).
- *       The READY prompt waits for READY — input is ignored during the flight home.
+ *     - the UI resets: the counters zero and hide and the overlay enters its
+ *       'flyback' state (no prompt, no counters, no steering). M7 polish: the
+ *       shot label is NOT yanked away here - it stays up and fades out over the
+ *       first ~0.3 s of the flight home via the CSS rule for
+ *       `#ui-layer[data-state="flyback"] .shot-label.is-visible`; READY's
+ *       `hideOutcome()` removes it for good. The READY prompt waits for READY -
+ *       input is ignored during the flight home.
  *
  *   update(dt):
  *     - while the drone flies home the resting ball sits downrange (the camera
@@ -30,12 +39,17 @@ import type { GameContext, GameState, GestureKind } from './game-state';
  *       the tee, so it is never "out of frame" and is re-teed at READY instead.)
  *     - after `camera.flyBack.seconds` elapsed, hands off to READY.
  *
- *   onGesture(): only the hidden R abort acts — READY's `cutCameraToTee()` snaps
+ *   onGesture(): only the hidden R abort acts - READY's `cutCameraToTee()` snaps
  *   the camera + fog straight home and resets everything cleanly. Every other
- *   key / pointer is ignored (any-input skip is M7 and is RESULT's business).
+ *   key / pointer is ignored: the M7 any-input skip belongs to RESULT (it cuts
+ *   the hold short and lands here); once the drone is flying home, gestures do
+ *   nothing, so a key held from the skip cannot cut the fly-back short or start
+ *   the next swing.
  *
- * Blur/hide pauses the whole loop (main.ts); on resume the fly-back clock simply
- * continues where it stopped.
+ * Blur/hide pauses the whole loop (main.ts): neither this state's `elapsed`
+ * clock nor the camera rig's fly-back clock is advanced while paused, so the
+ * eased return freezes exactly where it was and resumes on the same curve.
+ * `onResume` deliberately does nothing to the clock.
  */
 export interface FlyBackNext {
   ready(): GameState;
@@ -56,9 +70,10 @@ export function createFlyBackState(ctx: GameContext, next: FlyBackNext): GameSta
       elapsed = 0;
       reTeed = false;
       instantCut = !ctx.startCameraFlyBack();
-      // UI reset (PLAN §4): clean screen for the flight home; READY brings back the prompt.
+      // UI reset (PLAN §4): counters zero/hide and the overlay enters 'flyback'; the
+      // shot label fades out via CSS as the flight home begins and READY removes it.
+      // READY brings back the prompt.
       ctx.ui.setState('flyback');
-      ctx.ui.hideOutcome();
       ctx.ui.setSteering(0, 0);
       ctx.ui.resetCounters();
     },

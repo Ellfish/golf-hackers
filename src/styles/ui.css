@@ -12,8 +12,9 @@
 
 .steer-indicator {
   position: absolute;
-  top: max(18px, env(safe-area-inset-top));
-  left: max(18px, env(safe-area-inset-left));
+  /* M7: every HUD element offsets from --safe-* (base.css = env(safe-area-inset-*)). */
+  top: calc(var(--safe-top) + 18px);
+  left: calc(var(--safe-left) + 18px);
   display: grid;
   grid-template-columns: repeat(3, 46px);
   grid-template-rows: repeat(2, 46px);
@@ -75,8 +76,8 @@
 
 .steer-hint {
   position: absolute;
-  top: max(18px, env(safe-area-inset-top));
-  left: max(18px, env(safe-area-inset-left));
+  top: calc(var(--safe-top) + 18px);
+  left: calc(var(--safe-left) + 18px);
   display: none;
   align-items: center;
   gap: 9px;
@@ -114,10 +115,13 @@
 
 /* --- Clearance for the debug HUD (?debug=1 toggles body.debug-on) ---------- */
 
-/* M4/M6: the HUD is 7 rows (~158 px tall), so push the steering rig clear of it. */
+/* M4/M6/M7: the HUD is 7 rows on a wide screen (~166 px tall, starting at
+   --safe-top + 10px in debug.css), so push the steering rig clear of it. The
+   narrow-screen (<= 640 px) override lives in the media query at the bottom of
+   this file, where the wrapped HUD is taller. */
 .debug-on .steer-indicator,
 .debug-on .steer-hint {
-  top: calc(max(10px, env(safe-area-inset-top)) + 166px);
+  top: calc(var(--safe-top) + 172px);
 }
 
 /* ========================================================================
@@ -138,26 +142,52 @@
   opacity: 1;
 }
 
-/* --- READY prompt: bottom-centre pill, wording chosen per device (M3) ---- */
+/* --- READY prompt: bottom-centre pill, wording chosen per device (M3) ----
+   M7 polish: a gentle rise + fade-in whenever READY is entered (CSS keyframe,
+   so it also plays on first page load where the layer boots in data-state
+   ready). Centred inside the safe-area rectangle, never under a notch. */
 
 .ready-prompt {
   position: absolute;
-  left: 50%;
-  bottom: max(9vh, calc(env(safe-area-inset-bottom) + 26px));
+  left: calc(var(--safe-left) + (100% - var(--safe-left) - var(--safe-right)) / 2);
+  bottom: max(9vh, calc(var(--safe-bottom) + 26px));
   width: max-content;
-  max-width: 92vw;
+  max-width: calc(100% - var(--safe-left) - var(--safe-right) - 24px);
   text-align: center;
   color: #fff;
   opacity: 0;
-  transform: translate(-50%, 8px);
-  transition:
-    opacity 160ms ease-out,
-    transform 200ms ease-out;
+  transform: translate(-50%, 10px) scale(0.96);
+  /* Leaving READY (a fresh gesture started a swing): quick sink + fade, also a
+     keyframe so it animates from the held end state of the rise-in animation. */
+  animation: ready-prompt-out 120ms ease-in both;
 }
 
 .ui-layer[data-state="ready"] .ready-prompt {
   opacity: 1;
-  transform: translate(-50%, 0);
+  transform: translate(-50%, 0) scale(1);
+  animation: ready-prompt-in 420ms cubic-bezier(0.2, 0.7, 0.25, 1) both;
+}
+
+@keyframes ready-prompt-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, 10px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, 0) scale(1);
+  }
+}
+
+@keyframes ready-prompt-out {
+  from {
+    opacity: 1;
+    transform: translate(-50%, 0) scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: translate(-50%, 10px) scale(0.96);
+  }
 }
 
 .ready-prompt__main {
@@ -254,26 +284,60 @@
 
 .shot-label {
   position: absolute;
-  left: 50%;
-  top: max(10vh, calc(env(safe-area-inset-top) + 46px));
+  left: calc(var(--safe-left) + (100% - var(--safe-left) - var(--safe-right)) / 2);
+  top: max(10vh, calc(var(--safe-top) + 46px));
   display: flex;
   flex-direction: column;
   align-items: center;
   width: max-content;
-  max-width: 94vw;
+  max-width: calc(100% - var(--safe-left) - var(--safe-right) - 12px);
   text-align: center;
   opacity: 0;
   transform: translate(-50%, 8px) scale(0.55);
-  /* Hiding (is-visible removed): quick fade so the next swing starts clean. */
-  transition:
-    opacity 110ms ease-in,
-    transform 140ms ease-in;
+  /* Exit animation (plays while is-visible is off: READY after a MISS / R abort).
+     The exit MUST be a keyframe, not a transition: the pop holds opacity 1 via
+     animation fill, and a transition does not start from an animation-held value
+     (verified in Chrome — it jumped straight to 0). The empty label plays this
+     once at boot, invisibly. Its end offset / duration are custom properties so the
+     FLY-BACK fade below can reuse the SAME animation name (see there). */
+  --label-out-duration: 110ms;
+  --label-out-easing: ease-in;
+  --label-out-dy: 8px;
+  --label-out-scale: 0.55;
+  animation: shot-label-out var(--label-out-duration) var(--label-out-easing) both;
 }
 
 .shot-label.is-visible {
   opacity: 1;
   transform: translate(-50%, 0) scale(1);
   animation: shot-label-pop var(--label-pop-ms, 250ms) both;
+}
+
+@keyframes shot-label-out {
+  from {
+    opacity: 1;
+    transform: translate(-50%, 0) scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: translate(-50%, var(--label-out-dy, 8px)) scale(var(--label-out-scale, 0.55));
+  }
+}
+
+/* M7: as FLY-BACK begins the label stays up (is-visible stays on) and this takes
+   over from the pop: a 0.3 s ease-out fade with a slight rise over the start of
+   the flight home. It deliberately reuses the base exit's animation NAME
+   (`shot-label-out`, only retuned through the custom properties): when READY's
+   hideOutcome() removes is-visible, the animation name does not change, so the
+   finished, transparent animation is NOT restarted — no label flash at READY.
+   A MISS goes RESULT → READY directly and plays the base 110 ms exit as the
+   READY prompt rises in. */
+.ui-layer[data-state="flyback"] .shot-label.is-visible {
+  --label-out-duration: 300ms;
+  --label-out-easing: ease-out;
+  --label-out-dy: -12px;
+  --label-out-scale: 0.94;
+  animation: shot-label-out var(--label-out-duration) var(--label-out-easing) both;
 }
 
 @keyframes shot-label-pop {
@@ -293,12 +357,20 @@
   }
 }
 
-/* Narrow screens + debug HUD: the HUD spans most of the width, so drop the label below it. */
+/* M7 narrow screens (<= 640 px): the top-right counters own the top band (down
+   to --safe-top + ~79 px), so the shot label drops just below them instead of
+   crowding the distance number — on a 390 px portrait phone the label and the
+   "185 m / APEX 30 m" block used to touch. 86 px = counters bottom + ~7 px gap. */
 @media (max-width: 640px) {
-  .debug-on .shot-label {
-    top: calc(max(10vh, env(safe-area-inset-top) + 46px) + 158px);
+  .shot-label {
+    top: max(10vh, calc(var(--safe-top) + 86px));
   }
 }
+
+/* Narrow screens + debug HUD: drop the label below the wrapped HUD. (The
+   wrapped-HUD clearance for the steering rig, counters and shot label lives in
+   the narrow-screen block at the bottom of this file, measured from the compact
+   debug HUD height.) */
 
 .shot-label__word {
   color: var(--shot-label-color, #fff);
@@ -318,8 +390,8 @@
 
 .counters {
   position: absolute;
-  top: max(16px, env(safe-area-inset-top));
-  right: max(20px, env(safe-area-inset-right));
+  top: calc(var(--safe-top) + 16px);
+  right: calc(var(--safe-right) + 20px);
   display: flex;
   flex-direction: column;
   align-items: flex-end;
@@ -347,11 +419,31 @@
   display: flex;
   align-items: baseline;
   gap: 0.14em;
+  transform-origin: right center; /* the settle pulse grows leftward from the right edge */
   font-size: clamp(2.5rem, 7.2vw, 4.4rem);
   font-weight: 900;
   letter-spacing: 0.01em;
   line-height: 0.9;
   font-variant-numeric: tabular-nums;
+}
+
+/* M7 counter settle: systems/ui.ts adds `.counters.is-settled` once per shot,
+   inside RESULT, when the damped distance has caught up with the frozen final
+   value — one small, quick pulse so the number visibly "locks in". */
+.counters.is-settled .counters__distance {
+  animation: counter-settle 320ms cubic-bezier(0.2, 0.7, 0.3, 1) both;
+}
+
+@keyframes counter-settle {
+  0% {
+    transform: scale(1);
+  }
+  38% {
+    transform: scale(1.06);
+  }
+  100% {
+    transform: scale(1);
+  }
 }
 
 .counters__distance .counters__unit {
@@ -386,9 +478,19 @@
   opacity: 0.82;
 }
 
-/* Narrow screens + debug HUD: keep the counters clear of the 7-row HUD. */
+/* Narrow screens + debug HUD: on <= 640 px the HUD wraps onto more lines. With the
+   compact type in debug.css it measures 116 px tall at 390 px width and sits at
+   --safe-top + 10px (bottom = --safe-top + 126px), so the steering rig / counters
+   start at --safe-top + 134px (bottom + 8 px gap) and the shot label below the
+   counters at --safe-top + 212px. Measured at 390x844 via CDP (with safe insets). */
 @media (max-width: 640px) {
+  .debug-on .steer-indicator,
+  .debug-on .steer-hint,
   .debug-on .counters {
-    top: calc(max(10px, env(safe-area-inset-top)) + 174px);
+    top: calc(var(--safe-top) + 134px);
+  }
+
+  .debug-on .shot-label {
+    top: calc(var(--safe-top) + 212px);
   }
 }

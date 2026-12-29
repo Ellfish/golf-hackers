@@ -7,34 +7,42 @@ import type { BallSim, LaunchParams } from '../systems/ballistics';
 import type { TrailBuffer } from '../systems/trail';
 
 /**
- * Minimal finite-state machine plumbing (M3, extended in M4/M5/M6; PLAN.md §4).
+ * Minimal finite-state machine plumbing (M3, extended in M4/M5/M6/M7; PLAN.md §4).
  *
- * M6 flow — the full PLAN §4 loop, no stubs left:
+ * M7 flow - the full PLAN §4 loop, no stubs left:
  *   READY → SWING → IMPACT → FLIGHT → ROLL → RESULT → FLY-BACK → READY
- *                  └─ (MISS / whiff) ──────────────→ RESULT → FLY-BACK → READY
+ *                  └──── (MISS / whiff) ─────────────→ RESULT ─────────────→ READY
  *   - IMPACT lasts `anim.clubSwingMs` (the club sweep-in); the ball launches at
  *     the contact instant (IMPACT → FLIGHT: FLIGHT.enter solves + launches and
  *     arms the flight camera); MISS hands off to RESULT at the same instant
  *     with no launch.
  *   - FLIGHT → ROLL (landed) → RESULT (ball stopped). RESULT holds
- *     `anim.resultHoldSeconds` (auto-expire only — any-input skip + its
- *     double-trigger guard are M7).
- *   - FLY-BACK (M6, states/flyback.ts): the drone camera + fog ease back to the
- *     exact tee framing over `camera.flyBack.seconds`, the resting ball is
- *     re-teed once it leaves the frame, the UI resets; then READY. In the arc
- *     debug view (camera.arcPreview.enabled / ?arc=1) there is no fly-back
- *     animation: FLY-BACK hands straight to READY, whose cut is the M4.5
- *     instant cut back to the tee framing.
+ *     `anim.resultHoldSeconds`; any fresh keydown / primary pointerdown SKIPS
+ *     the rest of the hold (M7, states/result.ts). One gesture is delivered to
+ *     one state only (systems/gesture-guard.ts), and key auto-repeat never
+ *     counts, so the gesture that skips can never also start the next swing.
+ *   - After the hold (expiry or skip): a flying shot plays FLY-BACK (M6,
+ *     states/flyback.ts) - the drone camera + fog ease back to the exact tee
+ *     framing over `camera.flyBack.seconds`, the resting ball is re-teed once
+ *     it leaves the frame, the UI resets; then READY. A MISS (whiff) never left
+ *     the tee, so it skips FLY-BACK entirely and hands straight to READY (M7,
+ *     Phase 1 ruling). In the arc debug view (camera.arcPreview.enabled /
+ *     ?arc=1) there is no fly-back animation: FLY-BACK hands straight to READY,
+ *     whose cut is the M4.5 instant cut back to the tee framing.
  *   - R (hidden): aborts SWING / IMPACT / FLIGHT / ROLL / RESULT / FLY-BACK
  *     straight to READY (instant camera cut to the tee framing + clean reset).
  *
  * Transitions are returned by `update` (time-driven) and `onGesture`
- * (event-driven); `null` means "stay". main.ts applies the transition and routes
- * window keydown / pointerdown events here without consuming them.
+ * (event-driven); `null` means "stay". main.ts applies the transition; raw
+ * window keydown / pointerdown events reach `onGesture` only through
+ * systems/gesture-guard.ts (pause + auto-repeat + primary-button filtering,
+ * single delivery), and are never consumed from the steering input.
  */
 
+import type { GestureKind } from '../systems/gesture-guard';
+
 /** Input gesture kinds the machine reacts to. */
-export type GestureKind = 'key' | 'pointer';
+export type { GestureKind };
 
 /** State names (debug overlay + FSM identity). */
 export type GameStateName = 'READY' | 'SWING' | 'IMPACT' | 'FLIGHT' | 'ROLL' | 'RESULT' | 'FLY-BACK';
@@ -135,8 +143,10 @@ export interface GameState {
   update(dt: number): GameState | null;
   /**
    * A fresh keydown (`code` = KeyboardEvent.code, auto-repeat already filtered
-   * by main.ts) or primary pointerdown (code = ''). Returns the next state, or
-   * null to stay. Never consumes the event: steering input is unaffected.
+   * by systems/gesture-guard.ts) or primary pointerdown (code = ''). Returns the
+   * next state, or null to stay. Called on the state active at dispatch time
+   * only — a returned transition target never sees the same gesture. Never
+   * consumes the event: steering input is unaffected.
    */
   onGesture(kind: GestureKind, code: string): GameState | null;
   /** Called when the tab/window regains focus after a hide/blur pause. */

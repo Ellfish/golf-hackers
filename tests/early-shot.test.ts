@@ -263,7 +263,7 @@ test('P with a forced MISS fixture hands off to IMPACT (M5 whiff pass-over runs 
   assert.equal(a.crosshair.substeps, 41, 'forced position applied on the completed substep, after 40 steps + 1');
 });
 
-test('P in READY is an ordinary any-key start; P is ignored in IMPACT / FLIGHT / ROLL / RESULT / FLY-BACK (only R aborts)', () => {
+test('P in READY is an ordinary any-key start; P is ignored in IMPACT / FLIGHT / ROLL; in RESULT (M7) any fresh key skips the hold', () => {
   const h = makeHarness();
   const ready = fakeState('READY');
   const swing = fakeState('SWING');
@@ -272,27 +272,34 @@ test('P in READY is an ordinary any-key start; P is ignored in IMPACT / FLIGHT /
   const result = fakeState('RESULT');
   const flyBack = fakeState('FLY-BACK');
 
-  // READY: any fresh key (P included) starts SWING — so P, P = start + immediate shot.
+  // READY: any fresh key (P included) starts SWING - so P, P = start + immediate shot.
   const readyState = createReadyState(h.ctx, () => swing);
   assert.equal(readyState.onGesture('key', 'KeyP'), swing);
   assert.equal(readyState.onGesture('pointer', ''), swing);
 
-  // IMPACT / FLIGHT / ROLL / RESULT: P does nothing; R still aborts to READY.
+  // IMPACT / FLIGHT / ROLL: P does nothing; R still aborts to READY.
   const impactState = createImpactState(h.ctx, { flight: () => flight, result: () => result, ready: () => ready });
   const flightState = createFlightState(h.ctx, { roll: () => roll, ready: () => ready });
   const rollState = createRollState(h.ctx, { result: () => result, ready: () => ready });
-  const resultState = createResultState(h.ctx, { flyBack: () => flyBack, ready: () => ready });
   for (const [name, state] of [
     ['IMPACT', impactState],
     ['FLIGHT', flightState],
     ['ROLL', rollState],
-    ['RESULT', resultState],
   ] as const) {
     assert.equal(state.onGesture('key', 'KeyP'), null, `${name}: P is ignored`);
     assert.equal(state.onGesture('key', 'KeyW'), null, `${name}: steering keys are ignored`);
     assert.equal(state.onGesture('pointer', ''), null, `${name}: pointer is ignored`);
     assert.equal(state.onGesture('key', 'KeyR'), ready, `${name}: R still aborts to READY`);
   }
+
+  // RESULT (M7): any fresh key / pointer skips the rest of the hold - P is just another key
+  // there (this synthetic context has no MISS outcome, so the hold exits to FLY-BACK).
+  const resultState = createResultState(h.ctx, { flyBack: () => flyBack, ready: () => ready });
+  resultState.enter();
+  assert.equal(resultState.onGesture('key', 'KeyP'), flyBack, 'RESULT: P skips the hold → FLY-BACK');
+  assert.equal(resultState.onGesture('key', 'KeyW'), flyBack, 'RESULT: any key skips → FLY-BACK');
+  assert.equal(resultState.onGesture('pointer', ''), flyBack, 'RESULT: a pointerdown skips → FLY-BACK');
+  assert.equal(resultState.onGesture('key', 'KeyR'), ready, 'RESULT: R is still the instant abort to READY');
   assert.equal(impactState.name, 'IMPACT');
   assert.equal(flightState.name, 'FLIGHT');
   assert.equal(rollState.name, 'ROLL');
