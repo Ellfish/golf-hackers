@@ -290,7 +290,8 @@ After `follow.delaySeconds`, damped chase (configurable stiffness/offset/FOV); a
 
 ### M7 — Flow, polish & perf pass
 **Goal:** it's a game.
-Full loop (RESULT → fly-back → READY, any-key skip), label/counter animations, mobile portrait + landscape layout with safe areas, pause on blur, perf pass (pixel-ratio cap, draw-call audit, allocation-free hot loop), README quick start + controls, config documentation.
+Full loop (RESULT → fly-back → READY, any-key skip — the skip shortens the RESULT hold; the fly-back itself still plays for flying shots), label/counter animations, mobile portrait + landscape layout with safe areas, pause on blur, perf pass (pixel-ratio cap, draw-call audit, allocation-free hot loop), README quick start + controls, config documentation.
+**MISS skips the stationary FLY-BACK** (Phase 1 ruling, post-M6): a whiff never left the tee — on skip or expiry it goes straight from RESULT to READY, no empty 1.5 s wait.
 **Run & test:** complete loop on the target laptop **and** a phone; sustained 60fps; `npm run build` produces a working `dist/`.
 
 ### Backlog (post-M7, in rough priority order)
