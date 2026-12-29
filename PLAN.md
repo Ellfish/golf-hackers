@@ -264,7 +264,7 @@ Target rings around the ball (edge ring at `radiusMultiple` 2.75; good zone = th
 
 ### M3 — Swing minigame
 **Goal:** the core loop is playable.
-Any key/tap starts the swing; timer bar drains; random crosshair start; drift active; herding works; timeout samples the position and classifies the outcome; label + debug readout (normalised x/y, zone, would-be carry/apex). R restarts.
+Any key/tap starts the swing; timer bar drains; random crosshair start; drift active; herding works; timeout samples the position and classifies the outcome; label + debug readout (normalised x/y, zone, would-be carry/apex). R restarts — hidden: functional but never advertised in the UI (a testing convenience only).
 **Run & test:** play repeatedly; with `?debug=1&zone=shank` (etc.) force and verify every classification.
 
 ### M4 — Ball flight & outcome
