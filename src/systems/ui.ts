@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { config, type ShotLabel } from '../config';
+import { createCounters } from './counters';
 
 /**
  * HTML overlay UI (PLAN.md §8).
@@ -7,22 +8,28 @@ import { config, type ShotLabel } from '../config';
  *       arrows) and the "drag to steer" hint on touch / coarse-pointer devices.
  *   M3: device-adaptive READY prompt, timer bar (anchored under the target ring
  *       by projecting the ball's world position to the screen) and the big
- *       colour-coded shot label with a would-be numbers line. Counters and the
- *       result screen arrive with M4/M7.
+ *       colour-coded shot label.
+ *   M4: top-right distance + apex counters (damped, whole metres, apex latched —
+ *       systems/counters.ts holds the math; this module only writes textContent
+ *       when the displayed integer changes). The M3 "carry N% · apex N%" sub-line
+ *       under the shot label is gone: the real counters replace it. Counters are
+ *       visible during FLIGHT, ROLL and RESULT and hidden (reset) in READY/SWING.
  *
- * Visibility is driven by one attribute, `#ui-layer[data-state="ready|swing|hold"]`:
- *   ready → prompt only (indicator + bar hidden);
- *   swing → indicator/hint + timer bar (prompt hidden);
- *   hold  → shot label only.
+ * Visibility is driven by one attribute, `#ui-layer[data-state="ready|swing|flight|roll|result"]`:
+ *   ready          → prompt only;
+ *   swing          → indicator/hint + timer bar;
+ *   flight / roll  → counters; shot label stays (it is toggled by class, not state);
+ *   result         → counters + shot label.
  *
  * Hot-path discipline: `setSteering`, `updateTimerBar` and `placeTimerBar` do
  * no DOM reads and no layout-triggering writes — only `transform` on
  * compositor-friendly elements and class toggles on change. The anchor position
- * is only written when the projection moves by more than half a pixel, so the
- * steady-state per-frame writes are two transforms (anchored by cached numbers).
+ * is only written when the projection moves by more than a few hundredths of a
+ * pixel. `updateCounters` writes `textContent` only when a displayed whole-metre
+ * integer actually changes (at most a few dozen writes per shot).
  */
 
-export type UiState = 'ready' | 'swing' | 'hold';
+export type UiState = 'ready' | 'swing' | 'flight' | 'roll' | 'result';
 
 export interface UiOverlay {
   /** Lights the arrow glyphs from the live steering vector (x right, y up, |v| ≤ 1). */
@@ -47,10 +54,18 @@ export interface UiOverlay {
     viewportWidth: number,
     viewportHeight: number,
   ): void;
-  /** Shows the big shot label in `color` with the would-be numbers line under it. */
-  showOutcome(label: ShotLabel, color: string, detail: string): void;
+  /** Shows the big shot label in `color`; it stays visible through FLIGHT / ROLL / RESULT until `hideOutcome`. */
+  showOutcome(label: ShotLabel, color: string): void;
   /** Hides the shot label (READY / next swing start). */
   hideOutcome(): void;
+  /** Zeroes the distance + apex counters and writes "0" to both (READY). */
+  resetCounters(): void;
+  /**
+   * Advances the damped counters toward the live distance and the latched apex
+   * (`dt` seconds) and writes the whole-metre numbers to the DOM only when the
+   * displayed integer changes. Call every frame of FLIGHT / ROLL / RESULT.
+   */
+  updateCounters(targetDistanceM: number, latchedApexM: number, dt: number): void;
 }
 
 type Direction = 'up' | 'down' | 'left' | 'right';
@@ -123,11 +138,8 @@ const TOUCH_POINTER_MEDIA_QUERY = '(hover: none) and (pointer: coarse)';
  * the same `(hover: none) and (pointer: coarse)` signal the M2 touch hint uses,
  * and it is reactive: a `change` listener swaps the text if a docked tablet
  * switches between touch and pointer modes. Deliberately nothing else — the
- * R-restart key is a hidden testing convenience (PLAN §10 M3) and must never be
+ * R-abort key is a hidden testing convenience (PLAN §10 M3) and must never be
  * advertised in any on-screen surface.
- *
- * The wording is presentation only: any keydown or primary pointerdown starts
- * the swing on every device (a mouse click still starts on desktop).
  */
 function createReadyPrompt(): HTMLElement {
   const prompt = document.createElement('div');
@@ -188,16 +200,53 @@ export function createUiOverlay(): UiOverlay {
   barAnchor.appendChild(timerBar);
   layer.appendChild(barAnchor);
 
-  // --- Shot label (M3): big colour-coded word + would-be numbers line --------
+  // --- Shot label (M3): big colour-coded word (M4: no sub-line — real counters exist) ---
   const shotLabel = document.createElement('div');
   shotLabel.className = 'shot-label';
   const shotWord = document.createElement('div');
   shotWord.className = 'shot-label__word';
-  const shotDetail = document.createElement('div');
-  shotDetail.className = 'shot-label__sub';
   shotLabel.appendChild(shotWord);
-  shotLabel.appendChild(shotDetail);
   layer.appendChild(shotLabel);
+
+  // --- Counters (M4): top-right distance (LARGE) + apex (smaller, beneath) ---
+  const countersEl = document.createElement('div');
+  countersEl.className = 'counters';
+  countersEl.setAttribute('aria-hidden', 'true');
+
+  const distanceRow = document.createElement('div');
+  distanceRow.className = 'counters__distance';
+  const distanceValue = document.createElement('span');
+  distanceValue.id = 'counter-distance';
+  distanceValue.className = 'counters__num';
+  distanceValue.textContent = '0';
+  const distanceUnit = document.createElement('span');
+  distanceUnit.className = 'counters__unit';
+  distanceUnit.textContent = 'm';
+  distanceRow.appendChild(distanceValue);
+  distanceRow.appendChild(distanceUnit);
+
+  const apexRow = document.createElement('div');
+  apexRow.className = 'counters__apex';
+  const apexCaption = document.createElement('span');
+  apexCaption.className = 'counters__caption';
+  apexCaption.textContent = 'APEX';
+  const apexValue = document.createElement('span');
+  apexValue.id = 'counter-apex';
+  apexValue.className = 'counters__num';
+  apexValue.textContent = '0';
+  const apexUnit = document.createElement('span');
+  apexUnit.className = 'counters__unit';
+  apexUnit.textContent = 'm';
+  apexRow.appendChild(apexCaption);
+  apexRow.appendChild(apexValue);
+  apexRow.appendChild(apexUnit);
+
+  countersEl.appendChild(distanceRow);
+  countersEl.appendChild(apexRow);
+  layer.appendChild(countersEl);
+
+  // Counter math (systems/counters.ts): damped toward the targets at anim.counterLerp, apex latched.
+  const counters = createCounters(config.anim.counterLerp);
 
   const lit: Record<Direction, boolean> = { up: false, down: false, left: false, right: false };
   const setLit = (direction: Direction, on: boolean): void => {
@@ -264,15 +313,27 @@ export function createUiOverlay(): UiOverlay {
       }
     },
 
-    showOutcome: (label: ShotLabel, color: string, detail: string): void => {
+    showOutcome: (label: ShotLabel, color: string): void => {
       shotWord.textContent = label;
       shotWord.style.color = color;
-      shotDetail.textContent = detail;
       shotLabel.classList.add('is-visible');
     },
 
     hideOutcome: (): void => {
       shotLabel.classList.remove('is-visible');
+    },
+
+    resetCounters: (): void => {
+      counters.reset();
+      distanceValue.textContent = '0';
+      apexValue.textContent = '0';
+    },
+
+    updateCounters: (targetDistanceM: number, latchedApexM: number, dt: number): void => {
+      counters.update(targetDistanceM, latchedApexM, dt);
+      // Write only when the displayed whole-metre integer actually changes.
+      if (counters.distanceChanged) distanceValue.textContent = String(counters.distanceInt);
+      if (counters.apexChanged) apexValue.textContent = String(counters.apexInt);
     },
   };
 }

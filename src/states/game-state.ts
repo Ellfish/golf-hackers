@@ -3,23 +3,31 @@ import type { CrosshairState } from '../systems/crosshair';
 import type { UiOverlay } from '../systems/ui';
 import type { Rng } from '../systems/rng';
 import type { Outcome, ZoneFixture } from '../systems/impact-model';
+import type { BallSim, LaunchParams } from '../systems/ballistics';
+import type { TrailBuffer } from '../systems/trail';
 
 /**
- * Minimal finite-state machine plumbing (M3, PLAN.md §4).
+ * Minimal finite-state machine plumbing (M3, extended in M4; PLAN.md §4).
  *
- * M3 implements READY → SWING → outcome hold → READY. The hold is a phase
- * inside states/swing.ts, not a separate state file. IMPACT / FLIGHT / ROLL /
- * RESULT / FLY-BACK stay scaffolding stubs (their state files are untouched).
- * M4 will replace the hold with IMPACT → FLIGHT → ROLL → RESULT → FLY-BACK.
+ * M4 flow: READY → SWING → FLIGHT → ROLL → RESULT → READY, with two shortcuts:
+ *   - MISS (whiff): SWING → RESULT directly — no flight at all (ball stays on the
+ *     tee, counters read 0, label MISS, result hold, reset);
+ *   - R (hidden): aborts SWING / FLIGHT / ROLL / RESULT straight to READY.
+ * IMPACT (club sweep, M5) and FLY-BACK (drone camera, M6) stay scaffolding stubs;
+ * the camera is static in M4, so RESULT hands straight back to READY (instant
+ * ball re-tee + counter/label reset). RESULT is auto-expire only in M4 — the
+ * any-input skip + its double-trigger guard are M7.
  *
- * Transitions are returned by `update` (time-driven: swing expiry, hold
- * elapsed) and `onGesture` (event-driven: any key/tap starts from READY, R
- * aborts from SWING); `null` means "stay". main.ts applies the transition and
- * routes window keydown / pointerdown events here without consuming them.
+ * Transitions are returned by `update` (time-driven) and `onGesture`
+ * (event-driven); `null` means "stay". main.ts applies the transition and routes
+ * window keydown / pointerdown events here without consuming them.
  */
 
 /** Input gesture kinds the machine reacts to. */
 export type GestureKind = 'key' | 'pointer';
+
+/** State names (debug overlay + FSM identity). */
+export type GameStateName = 'READY' | 'SWING' | 'FLIGHT' | 'ROLL' | 'RESULT';
 
 /** Shared services + per-swing scratch passed to every state (created once in main.ts). */
 export interface GameContext {
@@ -32,8 +40,24 @@ export interface GameContext {
   readonly steer: SteerVector;
   /** Forced final position from `?zone=` / `config.debug.forceZone`, or null for a normal swing. */
   readonly forcedZone: ZoneFixture | null;
-  /** Hides/reveals the 3D crosshair reticle (hidden in READY, shown while swinging and during the hold). */
+  /** Flight + roll simulation (systems/ballistics.ts); idle on the tee outside FLIGHT/ROLL. */
+  readonly sim: BallSim;
+  /** Pooled trail positions (systems/trail.ts), pushed once per rendered frame while the ball moves. */
+  readonly trail: TrailBuffer;
+  /** Launch plan of the current/last flying shot (null in READY / SWING / MISS). */
+  shot: LaunchParams | null;
+  /** Hides/reveals the whole aim rig (target rings + halo + reticle). Hidden from expiry through RESULT; visible in READY / SWING. */
+  setAimRigVisible(visible: boolean): void;
+  /** Hides/reveals only the crosshair reticle (hidden in READY, shown while SWING). */
   setReticleVisible(visible: boolean): void;
+  /** Re-tees the ball + blob shadow at the origin (READY). */
+  resetBall(): void;
+  /** Spins the ball for rolling ground velocity (vx, vz) over `dt` seconds (ROLL). */
+  spinBall(dt: number, vx: number, vz: number): void;
+  /** Starts the trail's post-stop fade-out over `anim.trail.fadeSeconds` (ball stopped → RESULT). */
+  freezeTrail(): void;
+  /** Empties the trail and restores full ribbon opacity (launch / READY). */
+  clearTrail(): void;
   /** Latest classified outcome (null while a swing is in progress); null-safe for the debug overlay. */
   outcome: Outcome | null;
   /** Spawn position of the current/last swing, ring-radius units (debug overlay / tests). */
@@ -42,7 +66,7 @@ export interface GameContext {
 }
 
 export interface GameState {
-  readonly name: 'READY' | 'SWING';
+  readonly name: GameStateName;
   /** Called once on entering the state: resets UI / swing data for it. */
   enter(): void;
   /** Called once when leaving the state. */

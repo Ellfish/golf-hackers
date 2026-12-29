@@ -1,11 +1,16 @@
 /**
  * Seeded RNG (M3) — mulberry32, PLAN.md §9 / §12.
  *
- * Drives everything random in the swing: the random start position (angle +
- * radius in the configured annulus) and the six drift phases (3 layers × 2
- * axes). One stream is created at boot from `?seed=` (URL) → `config.debug.seed`
- * → a random 32-bit seed. Every swing draws from the same stream in a fixed
- * order, so:
+ * Drives everything random in a shot. One stream is created at boot from
+ * `?seed=` (URL) → `config.debug.seed` → a random 32-bit seed. Fixed draw
+ * order per swing (extended in M4; changing it changes every `?seed=`
+ * reproduction):
+ *   [0] start angle, [1] start radius, [2..7] six drift phases (3 layers × 2
+ *   axes) — drawn at swing start in states/swing.ts;
+ *   [8] carry noise, [9] apex noise — drawn at launch in systems/ballistics.ts,
+ *   ONLY for flying non-PERFECT shots (PERFECT is deterministic; MISS never
+ *   leaves the tee).
+ * Every swing draws from the same stream, so:
  *   - reloading with the same `?seed=n` reproduces the first swing (and every
  *     later swing) exactly;
  *   - successive swings inside one session differ (the stream keeps advancing).

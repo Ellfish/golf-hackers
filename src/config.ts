@@ -234,21 +234,31 @@ export interface AnimConfig {
   labelPopMs: number;
   /** Counter smoothing rate (damped lerp), 1/s (M4). */
   counterLerp: number;
-  /** How long the RESULT label + numbers hold, seconds (M7). */
-  resultHoldSeconds: number;
   /**
-   * M3 placeholder outcome hold, seconds: how long the shot label stays up after the
-   * timer expires before the loop returns to READY. The hold is auto-expire only (no
-   * input skip). M4 replaces this with ball flight + roll and hands back to
-   * `resultHoldSeconds`.
+   * How long the RESULT state holds the final label + numbers before returning to
+   * READY, seconds. Auto-expire only in M4 (any-input skip + release guard lands in
+   * M7). Replaced the M3 placeholder `outcomeHoldSeconds` (removed in M4).
    */
-  outcomeHoldSeconds: number;
+  resultHoldSeconds: number;
   /** Ball flight trail (M4). */
   trail: {
-    /** Number of pooled trail points. */
+    /** Number of pooled trail points (the last N ball positions). */
     points: number;
-    /** Time for the trail tail to fade out, seconds. */
+    /** Post-stop fade-out time of the whole trail, seconds (M4: see view/trail.ts / systems/trail.ts). */
     fadeSeconds: number;
+    /**
+     * Trail sample rate on the fixed simulation clock, Hz (M4): a position is pushed every
+     * round(physics.substepHz / sampleHz) substeps, so the pooled trail is frame-rate
+     * independent. 96 points at 15 Hz ≈ 6.4 s — long enough that one whole flight + roll
+     * fits in the pool, so the near-tee part of the ribbon stays on screen through the shot.
+     */
+    sampleHz: number;
+    /** Trail ribbon width in CSS pixels (M4). */
+    widthPx: number;
+    /** Trail colour (CSS hex, sRGB; M4). */
+    color: string;
+    /** Alpha of the oldest trail point (the tail); the newest point is drawn at alpha 1 (M4). */
+    tailOpacity: number;
   };
 }
 
@@ -261,6 +271,12 @@ export interface PhysicsConfig {
   curveAccelPerRadius: number;
   /** ± variance applied to carry/apex on non-PERFECT shots, percent. */
   mistakeNoisePct: number;
+  /** Fixed flight/roll integration substep rate, Hz (M4) — same determinism pattern as `swing.substepHz`. */
+  substepHz: number;
+  /** Minimum solved carry, metres — clamps degenerate outcomes so the solver can never divide by zero (M4, open item #18). */
+  minCarryM: number;
+  /** Minimum solved apex, metres — same degenerate clamp (M4, open item #18). */
+  minApexM: number;
 }
 
 /** Look of the 3D stage: fog, toon lighting, field, ball, tee, blob shadow (PLAN.md §3, §13). */
@@ -334,8 +350,14 @@ export interface SceneConfig {
   shadow: {
     /** Radius of the blob on the ground, metres. */
     radiusM: number;
-    /** Peak darkness under the ball, 0–1. */
+    /** Peak darkness under the ball, 0–1 (at ground level; the blob shrinks/fades with height, M4). */
     opacity: number;
+    /** Height of the ball's bottom above the ground (metres) at which the blob reaches its flight minimums (M4). */
+    flightFadeHeightM: number;
+    /** Blob scale at/above `flightFadeHeightM` (1 at ground level; M4). */
+    flightMinScale: number;
+    /** Blob opacity at/above `flightFadeHeightM` (`opacity` at ground level; M4). */
+    flightMinOpacity: number;
   };
 }
 
@@ -540,10 +562,14 @@ export const config: GameConfig = {
     labelPopMs: 250, // PLAN default (§9)
     counterLerp: 8, // PLAN default (§9)
     resultHoldSeconds: 2.2, // PLAN default (§4 / §9)
-    outcomeHoldSeconds: 1.6, // chosen default (M3): short placeholder hold so the label reads clearly without slowing repeated swings; M4 replaces it with flight/roll + resultHoldSeconds
+    // M4: M3's placeholder `outcomeHoldSeconds` (1.6 s) is REMOVED — SWING now hands off to FLIGHT → ROLL → RESULT.
     trail: {
       points: 96, // PLAN default (§9)
-      fadeSeconds: 1.2, // PLAN default (§9)
+      fadeSeconds: 1.2, // PLAN default (§9): post-stop fade-out time of the whole trail (M4 chose fade-out over age-based tail decay)
+      sampleHz: 15, // M4 chosen default: 8 substeps @120 Hz; 96 points ≈ 6.4 s = one whole flight + roll in the pool
+      widthPx: 6, // M4 chosen default: chunky cartoon ribbon, 6 CSS px wide (WebGL lines alone are stuck at 1 px)
+      color: '#ffffff', // M4 chosen default: clean white, same family as the ball
+      tailOpacity: 0.5, // M4 chosen default: static gradient along the ribbon — oldest point (the in-frame near-tee part at the static M4 camera) at 50% alpha, newest 100%
     },
   },
 
@@ -552,6 +578,9 @@ export const config: GameConfig = {
     bulgeDegPerRadius: 8.0, // chosen default: matches the §6.2 table — heel/toe start 0→±8° at the rim
     curveAccelPerRadius: 3.5, // chosen default: m/s² per unit severity — ≈40 m of bend at full severity on a 7-iron flight
     mistakeNoisePct: 2, // PLAN default (§6.3 / §9)
+    substepHz: 120, // M4 chosen default: fixed 120 Hz flight/roll substeps, mirroring swing.substepHz
+    minCarryM: 1, // PLAN open item #18: degenerate solver clamp
+    minApexM: 0.2, // PLAN open item #18: degenerate solver clamp
   },
 
   // Outcome tables (§6.2, locked pre-M3; pairs = [region entry, worst]).
@@ -611,6 +640,9 @@ export const config: GameConfig = {
     shadow: {
       radiusM: 0.055, // chosen default: ~2.5 ball radii, soft grounding blob
       opacity: 0.42, // chosen default: subtle darkening of the turf
+      flightFadeHeightM: 14, // M4 chosen default: above ~14 m the blob has shrunk/faded to its minimums
+      flightMinScale: 0.3, // M4 chosen default: blob shrinks to 30% at height
+      flightMinOpacity: 0.05, // M4 chosen default: blob fades to 5% opacity at height
     },
   },
 

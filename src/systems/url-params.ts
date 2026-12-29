@@ -6,8 +6,10 @@
  *   ?seed=n       deterministic RNG for the random crosshair start + drift phases (M3, systems/rng.ts)
  *   ?zone=shank   force the sampled final crosshair position to a fixture point (M3, systems/impact-model.ts)
  *
- * Parsed once at boot in main.ts (M3 consumes all three; `config.debug.seed` /
+ * Parsed once at boot in main.ts (M3/M4 consume all three; `config.debug.seed` /
  * `config.debug.forceZone` are the config-side mirrors when a param is absent).
+ * M4: a forced zone also makes every verified outcome deterministic — the
+ * launch noise ([8], [9]) comes from the same seeded stream.
  */
 
 export interface UrlParams {

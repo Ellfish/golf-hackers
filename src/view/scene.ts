@@ -1,17 +1,21 @@
 import * as THREE from 'three';
 import { config } from '../config';
+import type { TrailBuffer } from '../systems/trail';
 import { createBall, type BallView } from './ball';
 import { createCrosshairView, type CrosshairView } from './crosshair';
 import { createGround } from './ground';
 import { createRings, type RingsView } from './rings';
+import { createTrailView, type TrailView } from './trail';
 
 /**
- * Scene assembly (M1 + M2): the black-void stage — fog to black, the toon
+ * Scene assembly (M1 + M2 + M4): the black-void stage — fog to black, the toon
  * lighting rig (hemisphere fill + one key light, no shadow maps), the striped
- * ground and the teed ball. M2 adds the aiming rig: target rings + crosshair
- * sharing one billboarded group centred on the teed ball, rotated to the
- * camera every frame so both read as flat circles despite the camera pitch
- * (PLAN.md §5). `Stage.update` stays the per-frame hook later milestones use.
+ * ground and the teed ball. M2 added the aiming rig: target rings + crosshair
+ * sharing one billboarded group centred on the teed ball, rotated to the camera
+ * every frame. M4 adds the ball-motion hooks (ball + blob-shadow pose, roll
+ * spin, re-tee) and the trail ribbon, which reads the pooled `TrailBuffer` and
+ * fades out over `anim.trail.fadeSeconds` once `freezeTrail()` is called at the
+ * end of ROLL.
  */
 
 export interface Stage {
@@ -19,9 +23,11 @@ export interface Stage {
   readonly ball: BallView;
   readonly rings: RingsView;
   readonly crosshair: CrosshairView;
+  readonly trail: TrailView;
   /**
    * Per-frame view update hook (allocation-free): billboards the aiming rig to
-   * face the camera. `dt` is unused in M2 (M5 animates the ring flash here).
+   * face the camera, advances the trail's post-stop fade and re-syncs the
+   * ribbon from the trail buffer.
    */
   update(dt: number, camera: THREE.Camera): void;
   /**
@@ -29,6 +35,25 @@ export interface Stage {
    * +y up, already clamped to the unit circle) and `tiltRadians`.
    */
   setAim(x: number, y: number, tiltRadians: number): void;
+  /**
+   * Hides/reveals the whole aiming rig (target rings + halo + reticle). Hidden
+   * from swing expiry through FLIGHT / ROLL / RESULT, visible again in READY.
+   */
+  setAimRigVisible(visible: boolean): void;
+  /** Hides/reveals only the crosshair reticle (the rings stay visible in READY; the reticle only shows while SWING). */
+  setReticleVisible(visible: boolean): void;
+  /** Places the ball centre (x, y, z) and moves/fades the blob shadow under it. */
+  setBall(x: number, y: number, z: number): void;
+  /** Rolls the ball's spin for ground velocity (vx, vz) over `dt` seconds. */
+  spinBall(dt: number, vx: number, vz: number): void;
+  /** Re-tees the ball + blob shadow at the origin (READY). */
+  resetBall(): void;
+  /** CSS viewport size in px (keeps the trail ribbon a constant pixel width). */
+  setViewport(widthPx: number, heightPx: number): void;
+  /** Ball stopped: start the trail's post-stop fade-out over `anim.trail.fadeSeconds`. */
+  freezeTrail(): void;
+  /** Empties the trail and restores full ribbon opacity (launch / READY). */
+  clearTrail(): void;
 }
 
 /** Void / fog colour — pure black, matching the M0 clear colour (PLAN.md §3). */
@@ -74,8 +99,8 @@ function addLights(scene: THREE.Scene): void {
   scene.add(sun.target);
 }
 
-/** Builds the complete tee stage: scene, fog, lights, ground, ball + tee + blob. */
-export function createStage(): Stage {
+/** Builds the complete stage: scene, fog, lights, ground, ball + tee + blob, aim rig, trail. */
+export function createStage(trailBuffer: TrailBuffer): Stage {
   const scene = new THREE.Scene();
   scene.name = 'tee-stage';
   scene.background = new THREE.Color(VOID_COLOR);
@@ -88,6 +113,10 @@ export function createStage(): Stage {
   const ball = createBall(gradientMap);
   scene.add(ball.root);
 
+  // Trail ribbon (M4): reads the pooled ball positions pushed by FLIGHT / ROLL.
+  const trail = createTrailView(trailBuffer);
+  scene.add(trail.mesh);
+
   // Aiming rig (M2): target rings + crosshair, concentric on the teed ball.
   // The rig's +Z faces the camera (update below), so children live in a flat
   // XY plane: +x right, +y up, distances in metres.
@@ -99,19 +128,66 @@ export function createStage(): Stage {
   aimRig.add(rings.mesh, crosshair.mesh);
   scene.add(aimRig);
 
+  // Trail fade state: full opacity until the ball stops, then linear fade-out.
+  const fadeSeconds = Math.max(0, config.anim.trail.fadeSeconds);
+  let trailFade = 1;
+  let trailFading = false;
+
   return {
     scene,
     ball,
     rings,
     crosshair,
-    update: (_dt: number, camera: THREE.Camera): void => {
+    trail,
+
+    update: (dt: number, camera: THREE.Camera): void => {
       // Billboard: same world orientation as the camera ⇒ the rings' local XY
-      // plane is screen-parallel through the ball's centre. Camera is static in
-      // M2; when M6 moves it, the rig follows automatically.
+      // plane is screen-parallel through the ball's centre.
       aimRig.quaternion.copy(camera.quaternion);
+
+      if (trailFading) {
+        trailFade = fadeSeconds > 0 ? Math.max(0, trailFade - dt / fadeSeconds) : 0;
+        if (trailFade <= 0) trailFading = false;
+      }
+      trail.setFade(trailFade);
+      trail.sync();
     },
+
     setAim: (x: number, y: number, tiltRadians: number): void => {
       crosshair.setPose(x, y, tiltRadians);
+    },
+
+    setAimRigVisible: (visible: boolean): void => {
+      aimRig.visible = visible;
+    },
+
+    setReticleVisible: (visible: boolean): void => {
+      crosshair.mesh.visible = visible;
+    },
+
+    setBall: (x: number, y: number, z: number): void => {
+      ball.setPose(x, y, z);
+    },
+
+    spinBall: (dt: number, vx: number, vz: number): void => {
+      ball.spin(dt, vx, vz);
+    },
+
+    resetBall: (): void => {
+      ball.reset();
+    },
+
+    setViewport: (widthPx: number, heightPx: number): void => {
+      trail.setViewport(widthPx, heightPx);
+    },
+
+    freezeTrail: (): void => {
+      trailFading = true;
+    },
+
+    clearTrail: (): void => {
+      trailFade = 1;
+      trailFading = false;
     },
   };
 }

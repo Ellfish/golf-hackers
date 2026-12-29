@@ -1,3 +1,492 @@
-// TODO: Ballistics — vacuum-parabola launch solver, flight integration, landing + roll (M4).
-// Stub created with the M0 scaffold (PLAN.md §2) — no behaviour yet.
-export {};
+import { config, type RollClass } from '../config';
+import { activeClub, type Outcome, type OutcomeRegion } from './impact-model';
+import type { Rng } from './rng';
+import type { TrailBuffer } from './trail';
+
+/**
+ * Ballistics (M4, PLAN.md §6.3) — launch solver + flight/roll simulation.
+ * Pure TypeScript, NO DOM and NO Three.js imports, so the Node unit tests can
+ * import it directly.
+ *
+ * --- Launch solver (outcome → launch vector) --------------------------------
+ * Consumes the locked §6.2 `config.outcomes` table; no table numbers live here.
+ *   1. Table lookup by `outcome.region`; severity clamped to 0…1.
+ *   2. `tableCarryM = outcome.carryM`, `tableApexM = outcome.apexM`
+ *      (club max × table % / 100, already computed by systems/impact-model.ts).
+ *   3. Noise: every flying, non-PERFECT shot draws two uniforms u from the
+ *      session RNG (see the fixed draw order below) and scales
+ *        carryNoise = 1 + (2u₁ − 1) · mistakeNoisePct / 100
+ *        apexNoise  = 1 + (2u₂ − 1) · mistakeNoisePct / 100
+ *      PERFECT and MISS draw nothing (PERFECT is deterministic; MISS never flies).
+ *   4. Degenerate clamps (open item #18, applied AFTER noise):
+ *        C = max(minCarryM, tableCarryM · carryNoise)
+ *        A = max(minApexM,  tableApexM  · apexNoise)
+ *   5. Vacuum parabola (launched from the teed ball centre, y = teeCentreY):
+ *        θ  = atan(4A / C)
+ *        v₀ = √(2·g·A) / sin θ
+ *      with horizontal speed v₀·cos θ along the start azimuth.
+ *   6. Start direction = lerp(pair[0], pair[1], severity) degrees, negative =
+ *      left of downrange (−X), positive = right (+X). For `top` and `chunk` the
+ *      table value is a magnitude cap: the sign of the crosshair x is applied
+ *      (0 when x = 0).
+ *   7. Curve: curveMag = clamp01(lerp(curve[0], curve[1], severity));
+ *      curveSeverity = clamp(curveDir · curveMag, −1, 1); lateral acceleration
+ *      a = curveAccelPerRadius · curveSeverity along the horizontal axis
+ *      perpendicular to the start azimuth, RIGHT = (cos δ, 0, sin δ). For
+ *      δ = 0 that is world +X; |curveSeverity| ≤ 1 keeps the bend bounded.
+ *   8. Roll friction: rollDecel = clubs[].rollFriction ×
+ *      outcomes.rollFrictionScale[roll] for long/medium/short/tiny, and 0 for
+ *      'none' (stops dead on landing).
+ *
+ * --- Fixed RNG draw order (extends M3; keeps `?seed=` reproducible) ----------
+ * One RNG stream per session. Per swing:
+ *   [0]     start angle                    (states/swing.ts spawn)
+ *   [1]     start radius                   (states/swing.ts spawn)
+ *   [2..7]  six drift phases x0 x1 x2 y0 y1 y2 (states/swing.ts spawn)
+ *   [8]     carry noise uniform u₁         (here, at launch — only if flying & not PERFECT)
+ *   [9]     apex noise uniform u₂          (here, at launch — only if flying & not PERFECT)
+ * The next swing's [0] continues the stream after these. MISS draws nothing.
+ *
+ * --- Flight + roll simulation (fixed substeps) ------------------------------
+ * Fixed substep h = 1 / physics.substepHz with a frame-time accumulator (the
+ * same determinism pattern as the M3 crosshair clock), so frame pacing only
+ * decides how many substeps run per frame, never the resulting trajectory.
+ *
+ * FLIGHT — exact constant-acceleration kinematics per substep:
+ *   x += vx·h + ½·ax·h²     z += vz·h + ½·az·h²     y += vy·h − ½·g·h²
+ *   vx += ax·h              vz += az·h              vy −= g·h
+ * The ball launches from the tee centre (0, teeCentreY, 0) and lands when its
+ * centre returns to ground + radius (y = ball radius). When a substep would
+ * cross that plane the exact crossing time τ inside the substep is solved, and
+ * position/velocity are evaluated at τ (carry is exact; the sub-substep
+ * remainder is dropped). Apex is latched analytically at the peak crossing.
+ * Note: the solver's A is the rise above the launch (tee) height, so the latched
+ * height above the ground is A + (teeCentreY − ball radius) — a constant
+ * `tee.heightM − tee.seatDepthM` offset (26 mm with the default tee).
+ *
+ * ROLL — starts at the landing point with the horizontal landing velocity
+ * (including the curve's lateral velocity) and decelerates at `rollDecel`
+ * against its direction of travel:
+ *   v ← v · (1 − f·h/speed),  displacement along the travel direction is
+ *   ½·(speed + speed′)·h (exact for constant deceleration); a substep whose
+ *   remaining speed ≤ f·h finishes the roll analytically at v²/(2f).
+ * `rollDecel = 0` ('none') stops dead on landing. Distance = horizontal
+ * distance from the tee (√(x² + z²)) and is frozen once stopped; lateral offset
+ * = x. Apex = latched max of (y − radius), never decreases.
+ *
+ * --- Trail sampling (M4) ----------------------------------------------------
+ * If a TrailBuffer is passed to `launch`, the simulation pushes the ball
+ * position into it on the fixed substep clock: the tee position at launch, then
+ * one point every round(physics.substepHz / anim.trail.sampleHz) substeps
+ * (8 at the defaults = 15 Hz), and the exact resting position on stop. The
+ * pooled trail is therefore frame-rate independent and deterministic too.
+ */
+
+export type SimPhase = 'idle' | 'flight' | 'roll' | 'stopped';
+
+/** Launch plan for one shot: every number the FLIGHT/ROLL simulation consumes. */
+export interface LaunchParams {
+  /** Outcome-table region the shot came from. */
+  readonly region: OutcomeRegion;
+  /** False only for MISS (the whiff never leaves the tee — no solver, no RNG draws). */
+  readonly hasFlight: boolean;
+  /** Roll class from the outcome table. */
+  readonly rollClass: RollClass;
+  /** Carry / apex straight from the table (club max × table % / 100), metres, before noise & clamps. */
+  readonly tableCarryM: number;
+  readonly tableApexM: number;
+  /** Noise factors applied to carry / apex (1 = none: PERFECT and MISS). */
+  readonly carryNoise: number;
+  readonly apexNoise: number;
+  /** Target carry / apex after noise and the open-item-#18 clamps, metres. */
+  readonly carryM: number;
+  readonly apexM: number;
+  /** Signed start direction, degrees (negative = left of downrange, positive = right). */
+  readonly startDirDeg: number;
+  /** Signed in-flight curve severity, −1…+1 (negative = curves left, positive = curves right). */
+  readonly curveSeverity: number;
+  /** Lateral in-flight acceleration along the right axis, m/s² (signed). */
+  readonly lateralAccel: number;
+  /** Launch angle θ, radians (0 for MISS). */
+  readonly launchAngleRad: number;
+  /** Launch speed v₀, m/s (0 for MISS). */
+  readonly launchSpeed: number;
+  /** Launch velocity, m/s (+X right, +Y up, −Z downrange). */
+  readonly vx: number;
+  readonly vy: number;
+  readonly vz: number;
+  /** Roll deceleration, m/s²; 0 = roll class 'none' (stops dead on landing). */
+  readonly rollDecel: number;
+}
+
+const DEG_TO_RAD = Math.PI / 180;
+
+function clamp01(value: number): number {
+  if (!(value > 0)) return 0; // also catches NaN
+  if (value >= 1) return 1;
+  return value;
+}
+
+function clampSignedUnit(value: number): number {
+  if (!(value > -1)) return value < 0 ? -1 : 0; // NaN → 0
+  if (value > 1) return 1;
+  return value;
+}
+
+function lerp(a: number, b: number, t: number): number {
+  return a + (b - a) * t;
+}
+
+/**
+ * Solves the launch vector for a classified outcome at crosshair position `x`
+ * (ring-radius units; only its sign is used, for the top/chunk start-direction
+ * magnitude cap). Draws two uniforms from `rng` for flying non-PERFECT shots —
+ * see the module comment for the fixed draw order.
+ */
+export function solveLaunch(outcome: Outcome, x: number, rng: Rng): LaunchParams {
+  const physics = config.physics;
+  const shape = config.outcomes[outcome.region];
+  const hasFlight = outcome.region !== 'miss';
+  const severity = clamp01(outcome.severity);
+
+  const tableCarryM = outcome.carryM;
+  const tableApexM = outcome.apexM;
+
+  // --- Noise: two RNG draws, non-PERFECT flying shots only -------------------
+  let carryNoise = 1;
+  let apexNoise = 1;
+  if (hasFlight && outcome.region !== 'perfect') {
+    const amp = physics.mistakeNoisePct / 100;
+    carryNoise = 1 + (rng() * 2 - 1) * amp;
+    apexNoise = 1 + (rng() * 2 - 1) * amp;
+  }
+
+  // --- Open item #18: degenerate clamps (after noise) ------------------------
+  const carryM = hasFlight ? Math.max(physics.minCarryM, tableCarryM * carryNoise) : 0;
+  const apexM = hasFlight ? Math.max(physics.minApexM, tableApexM * apexNoise) : 0;
+
+  // --- Start direction: table lerp; top/chunk are magnitude caps signed by x -
+  let startDirDeg = lerp(shape.startDirDeg[0], shape.startDirDeg[1], severity);
+  if (outcome.region === 'top' || outcome.region === 'chunk') {
+    startDirDeg = x < 0 ? -startDirDeg : x > 0 ? startDirDeg : 0;
+  }
+
+  // --- In-flight curve: bounded by the unit severity domain ------------------
+  const curveMagnitude = clamp01(lerp(shape.curve[0], shape.curve[1], severity));
+  const curveSeverity = clampSignedUnit(shape.curveDir * curveMagnitude);
+  const lateralAccel = hasFlight ? physics.curveAccelPerRadius * curveSeverity : 0;
+
+  // --- Roll friction: club base × roll-class scale ('none' = 0 → stops dead) -
+  const rollClass = shape.roll;
+  const rollDecel =
+    rollClass === 'none' ? 0 : activeClub().rollFriction * config.outcomes.rollFrictionScale[rollClass];
+
+  if (!hasFlight) {
+    return {
+      region: outcome.region,
+      hasFlight: false,
+      rollClass,
+      tableCarryM,
+      tableApexM,
+      carryNoise,
+      apexNoise,
+      carryM: 0,
+      apexM: 0,
+      startDirDeg: 0,
+      curveSeverity: 0,
+      lateralAccel: 0,
+      launchAngleRad: 0,
+      launchSpeed: 0,
+      vx: 0,
+      vy: 0,
+      vz: 0,
+      rollDecel: 0,
+    };
+  }
+
+  // --- Vacuum parabola: θ = atan(4A/C), v₀ = √(2gA) / sin θ ------------------
+  const g = physics.gravity;
+  const launchAngleRad = Math.atan((4 * apexM) / carryM);
+  const launchSpeed = Math.sqrt(2 * g * apexM) / Math.sin(launchAngleRad);
+  const dirRad = startDirDeg * DEG_TO_RAD;
+  const horizontalSpeed = launchSpeed * Math.cos(launchAngleRad);
+  const vx = horizontalSpeed * Math.sin(dirRad);
+  const vz = -horizontalSpeed * Math.cos(dirRad);
+  const vy = launchSpeed * Math.sin(launchAngleRad);
+
+  return {
+    region: outcome.region,
+    hasFlight: true,
+    rollClass,
+    tableCarryM,
+    tableApexM,
+    carryNoise,
+    apexNoise,
+    carryM,
+    apexM,
+    startDirDeg,
+    curveSeverity,
+    lateralAccel,
+    launchAngleRad,
+    launchSpeed,
+    vx,
+    vy,
+    vz,
+    rollDecel,
+  };
+}
+
+/** Simulation state exposed to the game (read-only views of closure numbers). */
+export interface BallSim {
+  readonly phase: SimPhase;
+  /** Ball centre, world metres (+X right, +Y up, −Z downrange). */
+  readonly x: number;
+  readonly y: number;
+  readonly z: number;
+  /** Velocity, m/s. */
+  readonly vx: number;
+  readonly vy: number;
+  readonly vz: number;
+  /** Horizontal distance from the tee, √(x² + z²), metres — frozen once stopped. */
+  readonly distanceM: number;
+  /** Latched apex: highest ball-centre height above the ground reached so far, metres (never decreases). */
+  readonly apexM: number;
+  /** Signed lateral (X) offset from the tee, metres (+ right). */
+  readonly lateralM: number;
+  /** True once the ball has returned to ground + radius. */
+  readonly landed: boolean;
+  /** Puts the ball back on the tee at rest (READY). */
+  resetIdle(): void;
+  /**
+   * Arms a launch from the tee; a non-flying (MISS) launch leaves the ball idle
+   * on the tee. When `trail` is given the ball positions are also written into
+   * it on the fixed substep clock (see the module comment) — the caller resets
+   * the buffer first.
+   */
+  launch(plan: LaunchParams, trail?: TrailBuffer | null): void;
+  /** Advances by `dt` seconds using whole fixed `physics.substepHz` substeps. Allocation-free. */
+  step(dt: number): void;
+}
+
+export function createBallSim(): BallSim {
+  const g = config.physics.gravity;
+  const substepHz = Math.max(1, config.physics.substepHz);
+  const h = 1 / substepHz;
+  const radius = config.scene.ball.radiusM;
+  /** Ground contact height of the ball centre. */
+  const groundY = radius;
+  /** Teed ball centre height (mirrors teedBallCentreY() in view/ball.ts). */
+  const teeY = config.scene.tee.heightM - config.scene.tee.seatDepthM + radius;
+  /** Trail sample interval in fixed substeps (8 at the defaults: 120 Hz / 15 Hz). */
+  const sampleEverySubsteps = Math.max(1, Math.round(substepHz / Math.max(1e-6, config.anim.trail.sampleHz)));
+
+  let phase: SimPhase = 'idle';
+  let px = 0;
+  let py = teeY;
+  let pz = 0;
+  let pvx = 0;
+  let pvy = 0;
+  let pvz = 0;
+  /** Lateral acceleration components (constant while airborne). */
+  let ax = 0;
+  let az = 0;
+  let rollDecel = 0;
+  let apexM = 0;
+  let landed = false;
+  let accumulator = 0;
+  /** Trail sampling state (M4): optional pooled buffer + substep counter + last pushed point. */
+  let trail: TrailBuffer | null = null;
+  let substepsSinceSample = 0;
+  let lastPushX = NaN;
+  let lastPushY = NaN;
+  let lastPushZ = NaN;
+
+  /** Pushes the exact current position into the trail buffer (no-op without a buffer / if unchanged). */
+  const pushSample = (): void => {
+    if (trail === null) return;
+    if (px === lastPushX && py === lastPushY && pz === lastPushZ) return;
+    trail.push(px, py, pz);
+    lastPushX = px;
+    lastPushY = py;
+    lastPushZ = pz;
+  };
+
+  /** Back to rest on the tee with zeroed latches (READY / start of a launch). */
+  const resetState = (): void => {
+    phase = 'idle';
+    px = 0;
+    py = teeY;
+    pz = 0;
+    pvx = 0;
+    pvy = 0;
+    pvz = 0;
+    ax = 0;
+    az = 0;
+    rollDecel = 0;
+    apexM = 0;
+    landed = false;
+    accumulator = 0;
+    trail = null;
+    substepsSinceSample = 0;
+    lastPushX = NaN;
+    lastPushY = NaN;
+    lastPushZ = NaN;
+  };
+
+  /** One fixed flight substep (exact constant-acceleration kinematics). */
+  const stepFlight = (): void => {
+    const yBefore = py;
+    const vyBefore = pvy;
+    // Exact positions/velocities at the end of the substep.
+    const nextX = px + pvx * h + 0.5 * ax * h * h;
+    const nextZ = pz + pvz * h + 0.5 * az * h * h;
+    const nextY = py + pvy * h - 0.5 * g * h * h;
+    const nextVx = pvx + ax * h;
+    const nextVz = pvz + az * h;
+    const nextVy = pvy - g * h;
+
+    if (nextY <= groundY) {
+      // Ground contact inside this substep: solve the exact crossing time τ.
+      const disc = vyBefore * vyBefore + 2 * g * (yBefore - groundY);
+      const tau = Math.min(h, (vyBefore + Math.sqrt(Math.max(0, disc))) / g);
+      px += pvx * tau + 0.5 * ax * tau * tau;
+      pz += pvz * tau + 0.5 * az * tau * tau;
+      py = groundY;
+      pvx += ax * tau;
+      pvz += az * tau;
+      pvy = vyBefore - g * tau;
+      landed = true;
+      if (rollDecel > 0) {
+        phase = 'roll';
+      } else {
+        // 'none' roll class (chunk, miss): stops dead on landing.
+        pvx = 0;
+        pvy = 0;
+        pvz = 0;
+        phase = 'stopped';
+      }
+      return;
+    }
+
+    px = nextX;
+    py = nextY;
+    pz = nextZ;
+    pvx = nextVx;
+    pvy = nextVy;
+    pvz = nextVz;
+
+    // Apex latch — exact when the peak falls inside this substep.
+    if (vyBefore > 0) {
+      const peakY = nextVy <= 0 ? yBefore + (vyBefore * vyBefore) / (2 * g) : nextY;
+      const height = peakY - groundY;
+      if (height > apexM) apexM = height;
+    }
+  };
+
+  /** One fixed roll substep (constant deceleration along the travel direction). */
+  const stepRoll = (): void => {
+    const speed = Math.sqrt(pvx * pvx + pvz * pvz);
+    if (speed <= rollDecel * h) {
+      // The ball stops inside this substep: finish analytically at v² / (2f).
+      const rollDistance = (speed * speed) / (2 * rollDecel);
+      if (speed > 0) {
+        const k = rollDistance / speed;
+        px += pvx * k;
+        pz += pvz * k;
+      }
+      pvx = 0;
+      pvz = 0;
+      pvy = 0;
+      phase = 'stopped';
+      return;
+    }
+    const nextSpeed = speed - rollDecel * h;
+    const k = ((speed + nextSpeed) * 0.5 * h) / speed;
+    px += pvx * k;
+    pz += pvz * k;
+    const scale = nextSpeed / speed;
+    pvx *= scale;
+    pvz *= scale;
+  };
+
+  return {
+    get phase(): SimPhase {
+      return phase;
+    },
+    get x(): number {
+      return px;
+    },
+    get y(): number {
+      return py;
+    },
+    get z(): number {
+      return pz;
+    },
+    get vx(): number {
+      return pvx;
+    },
+    get vy(): number {
+      return pvy;
+    },
+    get vz(): number {
+      return pvz;
+    },
+    get distanceM(): number {
+      return Math.sqrt(px * px + pz * pz);
+    },
+    get apexM(): number {
+      return apexM;
+    },
+    get lateralM(): number {
+      return px;
+    },
+    get landed(): boolean {
+      return landed;
+    },
+
+    resetIdle: resetState,
+
+    launch(plan: LaunchParams, trailBuffer: TrailBuffer | null = null): void {
+      resetState();
+      if (!plan.hasFlight) return; // MISS: the ball stays on the tee (no trail)
+      phase = 'flight';
+      pvx = plan.vx;
+      pvy = plan.vy;
+      pvz = plan.vz;
+      // Lateral acceleration is perpendicular to the start azimuth; right = (cos δ, 0, sin δ).
+      const dirRad = plan.startDirDeg * DEG_TO_RAD;
+      ax = plan.lateralAccel * Math.cos(dirRad);
+      az = plan.lateralAccel * Math.sin(dirRad);
+      rollDecel = plan.rollDecel;
+      trail = trailBuffer;
+      pushSample(); // tee start point
+    },
+
+    step(dt: number): void {
+      if (phase !== 'flight' && phase !== 'roll') return;
+      accumulator += dt;
+      while (accumulator >= h) {
+        // At the top of every iteration the ball is flying or rolling: a stop
+        // inside a substep returns from step() right below.
+        if (phase === 'flight') {
+          stepFlight();
+        } else {
+          stepRoll();
+        }
+        accumulator -= h;
+        substepsSinceSample += 1;
+        // The substep helpers mutate `phase`; re-read it without the stale narrow type.
+        if ((phase as SimPhase) === 'stopped') {
+          // Exact resting position closes the trail; leftover time is dropped.
+          pushSample();
+          accumulator = 0;
+          return;
+        }
+        if (substepsSinceSample >= sampleEverySubsteps) {
+          substepsSinceSample = 0;
+          pushSample();
+        }
+      }
+    },
+  };
+}

@@ -114,28 +114,28 @@
 
 /* --- Clearance for the debug HUD (?debug=1 toggles body.debug-on) ---------- */
 
-/* M3: the HUD is now 4 rows (~91 px tall), so push the steering rig clear of it. */
+/* M4: the HUD is 5 rows (~116 px tall), so push the steering rig clear of it. */
 .debug-on .steer-indicator,
 .debug-on .steer-hint {
-  top: calc(max(10px, env(safe-area-inset-top)) + 100px);
+  top: calc(max(10px, env(safe-area-inset-top)) + 124px);
 }
 
 /* ========================================================================
-   M3 — swing minigame overlay: READY prompt, timer bar, shot label.
-   Visibility is driven by #ui-layer[data-state="ready|swing|hold"].
+   M3/M4 - swing, flight & outcome overlay: READY prompt, timer bar, shot
+   label, distance + apex counters. Visibility is driven by
+   #ui-layer[data-state="ready|swing|flight|roll|result"].
    ======================================================================== */
 
-/* Steering rig only exists while a swing is being steered (M3). */
+/* Steering rig only exists while a swing is being steered (SWING). */
 .steer-indicator,
 .steer-hint {
+  opacity: 0;
   transition: opacity 120ms linear;
 }
 
-.ui-layer[data-state="ready"] .steer-indicator,
-.ui-layer[data-state="ready"] .steer-hint,
-.ui-layer[data-state="hold"] .steer-indicator,
-.ui-layer[data-state="hold"] .steer-hint {
-  opacity: 0;
+.ui-layer[data-state="swing"] .steer-indicator,
+.ui-layer[data-state="swing"] .steer-hint {
+  opacity: 1;
 }
 
 /* --- READY prompt: bottom-centre pill, wording chosen per device (M3) ---- */
@@ -241,7 +241,12 @@
   }
 }
 
-/* --- Shot label: big colour-coded word + would-be numbers line ------------ */
+/* --- Shot label: big colour-coded word --------------------------------------
+   M4: the M3 "carry N% · apex N%" sub-line is gone (the real counters replace
+   it). The label pops at timer expiry and persists through FLIGHT / ROLL /
+   RESULT (class-driven, independent of data-state); hidden at READY / next
+   swing start. Painted white by default — the inline colour from
+   config.ui.labelColors is applied by ui.ts. */
 
 .shot-label {
   position: absolute;
@@ -250,7 +255,6 @@
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 8px;
   width: max-content;
   max-width: 94vw;
   text-align: center;
@@ -269,7 +273,7 @@
 /* Narrow screens + debug HUD: the HUD spans most of the width, so drop the label below it. */
 @media (max-width: 640px) {
   .debug-on .shot-label {
-    top: calc(max(10vh, env(safe-area-inset-top) + 46px) + 92px);
+    top: calc(max(10vh, env(safe-area-inset-top) + 46px) + 116px);
   }
 }
 
@@ -285,15 +289,83 @@
   text-shadow: 0 5px 0 rgba(0, 0, 0, 0.42);
 }
 
-.shot-label__sub {
-  padding: 6px 14px;
-  border-radius: 999px;
-  background: rgba(6, 14, 9, 0.62);
-  color: rgba(255, 255, 255, 0.95);
-  font-size: clamp(0.86rem, 2.3vw, 1.08rem);
-  font-weight: 700;
-  letter-spacing: 0.03em;
-  line-height: 1.1;
-  white-space: nowrap;
+/* --- Counters (M4): top-right — distance LARGE, apex smaller beneath -------
+   Visible during FLIGHT / ROLL / RESULT; hidden in READY / SWING. Numbers are
+   whole metres; ui.ts writes textContent only when the integer changes. */
+
+.counters {
+  position: absolute;
+  top: max(16px, env(safe-area-inset-top));
+  right: max(20px, env(safe-area-inset-right));
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+  color: #fff;
+  text-align: right;
+  opacity: 0;
+  transform: translateY(-6px);
+  transition:
+    opacity 140ms ease-out,
+    transform 180ms ease-out;
+  text-shadow:
+    0 2px 0 rgba(0, 0, 0, 0.6),
+    0 0 16px rgba(0, 0, 0, 0.55);
+}
+
+.ui-layer[data-state="flight"] .counters,
+.ui-layer[data-state="roll"] .counters,
+.ui-layer[data-state="result"] .counters {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+.counters__distance {
+  display: flex;
+  align-items: baseline;
+  gap: 0.14em;
+  font-size: clamp(2.5rem, 7.2vw, 4.4rem);
+  font-weight: 900;
+  letter-spacing: 0.01em;
+  line-height: 0.9;
   font-variant-numeric: tabular-nums;
+}
+
+.counters__distance .counters__unit {
+  font-size: 0.42em;
+  font-weight: 800;
+  opacity: 0.86;
+}
+
+.counters__apex {
+  display: flex;
+  align-items: baseline;
+  gap: 0.32em;
+  padding: 3px 11px 4px;
+  border-radius: 999px;
+  background: rgba(6, 14, 9, 0.55);
+  font-size: clamp(1.05rem, 2.7vw, 1.5rem);
+  font-weight: 800;
+  line-height: 1.05;
+  font-variant-numeric: tabular-nums;
+}
+
+.counters__caption {
+  font-size: 0.66em;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+  opacity: 0.82;
+}
+
+.counters__apex .counters__unit {
+  font-size: 0.78em;
+  font-weight: 800;
+  opacity: 0.82;
+}
+
+/* Narrow screens + debug HUD: keep the counters clear of the 5-row HUD. */
+@media (max-width: 640px) {
+  .debug-on .counters {
+    top: calc(max(10px, env(safe-area-inset-top)) + 132px);
+  }
 }

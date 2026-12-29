@@ -2,10 +2,15 @@ import * as THREE from 'three';
 import { config } from '../config';
 
 /**
- * Ball view (M1): the real-scale white dimpled ball sitting on a chunky cartoon
- * tee, with a soft dark blob shadow on the ground underneath (no shadow maps —
- * PLAN.md §3, §13). Motion (flight, roll) arrives with M4; M1 only builds the
- * teed scene and exposes the pieces M4 will move.
+ * Ball view (M1 + M4): the real-scale white dimpled ball sitting on a chunky
+ * cartoon tee, with a soft dark blob shadow on the ground underneath (no shadow
+ * maps — PLAN.md §3, §13). M4 moves it: `setPose` places the ball + its blob
+ * shadow (ground projection; the blob shrinks/fades with height so it sells the
+ * arc), `spin` rolls the sphere with its ground velocity, `reset` re-tees it.
+ * The ball material has `fog: false` (PLAN §10 M4): the close-up tee fog would
+ * otherwise blacken the ball as soon as it leaves the ~3 m bubble — with fog
+ * off it reads as a bright object crossing the black void (the ground keeps its
+ * fog; M6 retunes fog for the drone camera).
  */
 
 /** Dimple texture canvas size, px (2:1, matching SphereGeometry's UV layout). */
@@ -26,6 +31,8 @@ const TEE_STEM_TOP_RADIUS_M = 0.0038;
 const SHADOW_CANVAS_PX = 128;
 /** Lifts the shadow plane a hair off the ground so it never z-fights the field. */
 const SHADOW_Y_M = 0.001;
+/** Scratch rotation axis for the roll spin (module-level: never allocated per frame). */
+const spinAxis = new THREE.Vector3();
 
 export interface BallView {
   /** Root group at the tee (world origin); ball, tee and shadow live inside it. */
@@ -36,6 +43,19 @@ export interface BallView {
   readonly shadow: THREE.Mesh;
   /** Height of the ball's centre while it sits on the tee, metres. */
   readonly teeCentreY: number;
+  /**
+   * Places the ball centre at world (x, y, z), moves the blob shadow to the
+   * ball's ground projection (x, z) and shrinks/fades it with the ball's height
+   * above the ground. Allocation-free.
+   */
+  setPose(x: number, y: number, z: number): void;
+  /**
+   * Spins the ball about the horizontal axis perpendicular to ground velocity
+   * (vx, vz) for `dt` seconds at speed / radius (cheap rolling-ball cue).
+   */
+  spin(dt: number, vx: number, vz: number): void;
+  /** Re-tees the ball at the origin on the tee with no spin and the full blob shadow. */
+  reset(): void;
 }
 
 /** Height of the ball centre on the tee: rim height − how far it seats + its radius. */
@@ -163,6 +183,7 @@ export function createBall(gradientMap: THREE.Texture): BallView {
   const ballMaterial = new THREE.MeshToonMaterial({
     map: createDimpleTexture(), // carries the ball's base colour too, so material colour stays white
     gradientMap,
+    fog: false, // M4: stay bright across the black void — see module comment
   });
   const teeCentreY = teedBallCentreY();
   const ball = new THREE.Mesh(ballGeometry, ballMaterial);
@@ -210,5 +231,47 @@ export function createBall(gradientMap: THREE.Texture): BallView {
   shadow.renderOrder = 1; // after the opaque ground
   root.add(shadow);
 
-  return { root, ball, shadow, teeCentreY };
+  // Blob height fade inputs (M4): linear in the ball's bottom height above ground.
+  const fadeHeightM = Math.max(1e-3, shadowCfg.flightFadeHeightM);
+  const minScale = shadowCfg.flightMinScale;
+  const minOpacity = shadowCfg.flightMinOpacity;
+  let lastShadowT = -1; // cached so steady-state poses skip redundant writes
+
+  return {
+    root,
+    ball,
+    shadow,
+    teeCentreY,
+
+    setPose(x: number, y: number, z: number): void {
+      ball.position.set(x, y, z);
+      shadow.position.x = x;
+      shadow.position.z = z;
+
+      const height = Math.max(0, y - radiusM);
+      const t = Math.min(1, height / fadeHeightM);
+      if (t !== lastShadowT) {
+        lastShadowT = t;
+        shadow.scale.setScalar(1 + (minScale - 1) * t);
+        shadowMaterial.opacity = shadowCfg.opacity + (minOpacity - shadowCfg.opacity) * t;
+      }
+    },
+
+    spin(dt: number, vx: number, vz: number): void {
+      const speed = Math.sqrt(vx * vx + vz * vz);
+      if (speed <= 0 || dt <= 0) return;
+      // Rolling without slipping toward v: axis = up × v / |v| = (vz, 0, −vx) / |v|.
+      spinAxis.set(vz / speed, 0, -vx / speed);
+      ball.rotateOnWorldAxis(spinAxis, (speed * dt) / radiusM);
+    },
+
+    reset(): void {
+      ball.position.set(0, teeCentreY, 0);
+      ball.quaternion.identity();
+      shadow.position.set(0, SHADOW_Y_M, 0);
+      shadow.scale.setScalar(1);
+      shadowMaterial.opacity = shadowCfg.opacity;
+      lastShadowT = 0;
+    },
+  };
 }

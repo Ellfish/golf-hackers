@@ -52,9 +52,14 @@
   color: #7dd3fc;
 }
 
-/* Classified outcome telemetry (zone / label / would-be carry + apex). */
+/* Classified outcome telemetry (zone / label / table target carry + apex). */
 .debug-value--outcome {
   color: #ffd84a;
+}
+
+/* Live ball telemetry (M4: distance flown, latched apex, lateral offset). */
+.debug-value--live {
+  color: #6ff2c8;
 }
 
 .debug-sep {

@@ -1,8 +1,15 @@
 import type { GameContext, GameState } from './game-state';
 
 /**
- * READY state (M3, PLAN.md §4) — ball teed and a device-adaptive prompt
+ * READY state (M3 + M4, PLAN.md §4) — ball teed and a device-adaptive prompt
  * ("press any key to swing" / "tap to swing", see systems/ui.ts).
+ *
+ * M4 reset (instant, camera stays static): the ball is re-teed at the origin,
+ * the blob shadow is restored, the flight/roll simulation returns to idle, the
+ * trail is emptied, the distance + apex counters are zeroed and hidden, the shot
+ * label is hidden, the target rings re-appear around the teed ball and the
+ * reticle stays hidden until a swing starts (M2/M3 look). The last outcome stays
+ * in `ctx.outcome` for the debug overlay (M3 behaviour).
  *
  * Any fresh keydown (arrows and WASD included — open item #12; browser-reserved
  * keys can't be intercepted and are accepted) or primary pointerdown starts a
@@ -25,7 +32,13 @@ export function createReadyState(ctx: GameContext, getSwingState: () => GameStat
       ctx.ui.setState('ready');
       ctx.ui.hideOutcome();
       ctx.ui.setSteering(0, 0);
-      ctx.setReticleVisible(false);
+      ctx.ui.resetCounters();
+      ctx.setAimRigVisible(true); // rings re-appear at READY
+      ctx.setReticleVisible(false); // the reticle only shows while the timer runs
+      ctx.sim.resetIdle();
+      ctx.shot = null;
+      ctx.resetBall();
+      ctx.clearTrail();
     },
 
     exit(): void {},

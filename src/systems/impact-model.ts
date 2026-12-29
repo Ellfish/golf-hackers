@@ -1,10 +1,10 @@
-import { config, type ShotLabel } from '../config';
+import { config, type ClubConfig, type ShotLabel } from '../config';
 
 /**
  * Impact model — classification half (M3, PLAN.md §6.1 + §6.2). Pure: no DOM,
- * no simulation state. M4 adds launch solver / flight / roll on top of the
- * same outcome numbers; this module only turns the sampled final crosshair
- * position into a label and would-be carry/apex percentages.
+ * no simulation state. M4's launch solver (systems/ballistics.ts) builds on the
+ * same outcome numbers; this module turns the sampled final crosshair position
+ * into a label and the region's un-noised carry/apex percentages.
  *
  * Coordinates: p = (x, y) in ring-radius units, +x right, +y up, |p| ≤ 1.
  * Zone thresholds live in `config.zones` as % of ring radius; comparisons are
@@ -68,8 +68,8 @@ function lerp(a: number, b: number, t: number): number {
   return a + (b - a) * t;
 }
 
-/** Active club from `config.clubs` (falls back to the first club if the id is ever wrong). */
-function activeClub(): (typeof config.clubs)[number] {
+/** Active club from `config.clubs` (falls back to the first club if the id is ever wrong). Exported for the M4 launch solver. */
+export function activeClub(): ClubConfig {
   const club = config.clubs.find((c) => c.id === config.activeClubId) ?? config.clubs[0];
   if (club === undefined) {
     throw new Error('[golf-hackers] config.clubs is empty — the impact model needs a club');

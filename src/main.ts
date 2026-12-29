@@ -7,8 +7,13 @@ import { createCrosshair } from './systems/crosshair';
 import { createUiOverlay } from './systems/ui';
 import { createRng, randomSeed } from './systems/rng';
 import { resolveZoneFixture, type ZoneFixture } from './systems/impact-model';
+import { createBallSim } from './systems/ballistics';
+import { createTrailBuffer } from './systems/trail';
 import { createReadyState } from './states/ready';
-import { createSwingState, type SwingState } from './states/swing';
+import { createSwingState } from './states/swing';
+import { createFlightState } from './states/flight';
+import { createRollState } from './states/roll';
+import { createResultState } from './states/result';
 import type { GameContext, GameState } from './states/game-state';
 import { createStage } from './view/scene';
 import './styles/base.css';
@@ -24,15 +29,17 @@ import './styles/debug.css';
  *       with a blob shadow, CSS vignette, config-driven framing.
  *   M2: aiming sandbox — target rings, clamped crosshair with fixed-substep steering
  *       dynamics, arrows/WASD + relative-drag input, key indicator / touch hint.
- *   M3: swing minigame — READY → SWING → outcome hold → READY (states/ready.ts,
- *       states/swing.ts). Any key/tap starts; the crosshair spawns in the random
- *       start annulus, drifts under layered-sine noise and is steered for
- *       `swing.timerSeconds`; the expiry-tick position is classified
- *       (systems/impact-model.ts) into a colour-coded shot label with would-be
- *       carry/apex; R aborts to READY; hide/blur restarts the swing on refocus;
- *       `?seed=` / `?zone=` drive the deterministic test harness.
- *   IMPACT/FLIGHT/ROLL/RESULT/FLY-BACK remain stubs (M4–M6); the M3 outcome hold
- *   is a phase inside states/swing.ts, not a separate state.
+ *   M3: swing minigame — READY → SWING, crosshair classification at timeout, shot
+ *       label, seeded `?seed=` / forced `?zone=` test harness.
+ *   M4: ball flight & outcome — READY → SWING → FLIGHT → ROLL → RESULT → READY
+ *       (states/flight.ts, roll.ts, result.ts; MISS skips FLIGHT/ROLL). Launch
+ *       solver + fixed-substep flight/roll simulation in systems/ballistics.ts;
+ *       trail ribbon (systems/trail.ts + view/trail.ts); blob shadow tracks the
+ *       ball and fades with height; damped top-right distance + latched apex
+ *       counters (systems/counters.ts). Camera stays static (M6); IMPACT club
+ *       sweep (M5) and FLY-BACK (M6) remain stubs; RESULT auto-expires over
+ *       `anim.resultHoldSeconds` (any-input skip is M7). R (hidden) aborts any
+ *       active state straight to READY with a clean reset.
  */
 
 // Render-loop constants — NOT gameplay tunables (those live in config.ts).
@@ -40,7 +47,7 @@ import './styles/debug.css';
 const MAX_DELTA_SECONDS = 0.05;
 /** PLAN.md §12 perf budget: device pixel ratio is capped to protect integrated GPUs. */
 const MAX_PIXEL_RATIO = 1.5;
-/** The debug overlay recomputes FPS / frame time / crosshair telemetry over windows of this length, seconds. */
+/** The debug overlay recomputes FPS / frame time / telemetry over windows of this length, seconds. */
 const DEBUG_SAMPLE_SECONDS = 0.5;
 /** Clear colour — pure black (PLAN.md §3). */
 const CLEAR_COLOR = 0x000000;
@@ -57,12 +64,15 @@ interface DebugReadout {
   readonly crosshair: HTMLElement;
   readonly radius: HTMLElement;
   readonly start: HTMLElement;
-  readonly state: HTMLElement;
+  readonly phase: HTMLElement;
   readonly timer: HTMLElement;
   readonly zone: HTMLElement;
   readonly label: HTMLElement;
   readonly carry: HTMLElement;
   readonly apex: HTMLElement;
+  readonly dist: HTMLElement;
+  readonly peak: HTMLElement;
+  readonly side: HTMLElement;
 }
 
 function requireElement<T extends HTMLElement>(id: string): T {
@@ -86,8 +96,9 @@ function boot(): void {
 
   // --- Test harness params (PLAN §9 / §12) ---------------------------------
   // `?seed=` → config.debug.seed → random. One RNG stream per session drives every
-  // swing's random start + drift phases in a fixed draw order (states/swing.ts),
-  // so the same URL seed always reproduces the same swings after a reload.
+  // swing's random start + drift phases (states/swing.ts) and the launch noise
+  // (systems/ballistics.ts) in one fixed, documented draw order, so the same URL
+  // seed always reproduces the same swings after a reload.
   const seed = urlParams.seed ?? config.debug.seed;
   const rng = createRng(seed ?? randomSeed());
 
@@ -118,22 +129,28 @@ function boot(): void {
   });
   renderer.setClearColor(CLEAR_COLOR, 1);
 
-  // --- Scene & camera (M1 stage + M2 aiming rig, framed from config.camera.initial) ---
-  const stage = createStage();
+  // --- Scene & camera (M1 stage + M2 aiming rig + M4 trail, framed from config.camera.initial) ---
+  const trailBuffer = createTrailBuffer(config.anim.trail.points);
+  const stage = createStage(trailBuffer);
   const camera = createCamera(1);
   const ballCentreY = stage.ball.teeCentreY;
 
-  // --- Logic systems: input (steering) → crosshair sim → UI overlay ---
+  // --- Logic systems: input (steering) → crosshair sim → ball sim → UI overlay ---
   const input = createInput();
   const crosshair = createCrosshair();
+  const sim = createBallSim();
   const ui = createUiOverlay();
   /** Reused every frame so the hot path never allocates. */
   const steer = { x: 0, y: 0 };
 
-  // --- State machine (M3: READY ⇄ SWING [timer → outcome hold]) --------------
-  // `swing` is a one-way dependency of `ready` (READY.onGesture starts SWING);
-  // SWING holds a direct reference back to READY. Assigned once, before use.
-  let swing!: SwingState;
+  // --- State machine (M4: READY → SWING → FLIGHT → ROLL → RESULT → READY) ----
+  // Forward references are resolved lazily through thunks (assigned once at boot).
+  let ready!: GameState;
+  let swing!: GameState;
+  let flight!: GameState;
+  let roll!: GameState;
+  let result!: GameState;
+
   const ctx: GameContext = {
     input,
     crosshair,
@@ -141,15 +158,37 @@ function boot(): void {
     rng,
     steer,
     forcedZone,
+    sim,
+    trail: trailBuffer,
+    shot: null,
+    setAimRigVisible: (visible: boolean): void => {
+      stage.setAimRigVisible(visible);
+    },
     setReticleVisible: (visible: boolean): void => {
-      stage.crosshair.mesh.visible = visible;
+      stage.setReticleVisible(visible);
+    },
+    resetBall: (): void => {
+      stage.resetBall();
+    },
+    spinBall: (dt: number, vx: number, vz: number): void => {
+      stage.spinBall(dt, vx, vz);
+    },
+    freezeTrail: (): void => {
+      stage.freezeTrail();
+    },
+    clearTrail: (): void => {
+      stage.clearTrail();
     },
     outcome: null,
     startX: 0,
     startY: 0,
   };
-  const ready = createReadyState(ctx, () => swing);
-  swing = createSwingState(ctx, ready);
+
+  ready = createReadyState(ctx, () => swing);
+  swing = createSwingState(ctx, { ready: () => ready, flight: () => flight, result: () => result });
+  flight = createFlightState(ctx, { roll: () => roll, ready: () => ready });
+  roll = createRollState(ctx, { result: () => result, ready: () => ready });
+  result = createResultState(ctx, { ready: () => ready });
 
   let current: GameState = ready;
   const transition = (next: GameState | null): void => {
@@ -158,7 +197,7 @@ function boot(): void {
     current = next;
     current.enter();
   };
-  ready.enter(); // initial UI: READY prompt, reticle hidden, steering rig hidden
+  ready.enter(); // initial UI: READY prompt, aim rig hidden, ball re-teed, counters zeroed
 
   // --- Viewport / resize --------------------------------------------------
   let viewportWidth = 0;
@@ -177,6 +216,7 @@ function boot(): void {
     renderer.setSize(width, height, false); // CSS already pins the canvas to the viewport
     camera.aspect = width / height;
     camera.updateProjectionMatrix();
+    stage.setViewport(width, height); // trail ribbon keeps a constant CSS-pixel width
   };
 
   window.addEventListener('resize', resize);
@@ -187,7 +227,7 @@ function boot(): void {
   let debugReadout: DebugReadout | null = null;
   if (showDebugOverlay) {
     requireElement<HTMLElement>('debug-overlay').hidden = false;
-    document.body.classList.add('debug-on'); // ui.css slides the key indicator clear of the overlay
+    document.body.classList.add('debug-on'); // ui.css slides the steering rig / label clear of the overlay
     debugReadout = {
       fps: requireElement<HTMLElement>('debug-fps'),
       frameMs: requireElement<HTMLElement>('debug-frame-ms'),
@@ -196,12 +236,15 @@ function boot(): void {
       crosshair: requireElement<HTMLElement>('debug-ch'),
       radius: requireElement<HTMLElement>('debug-r'),
       start: requireElement<HTMLElement>('debug-start'),
-      state: requireElement<HTMLElement>('debug-state'),
+      phase: requireElement<HTMLElement>('debug-state'),
       timer: requireElement<HTMLElement>('debug-timer'),
       zone: requireElement<HTMLElement>('debug-zone'),
       label: requireElement<HTMLElement>('debug-label'),
       carry: requireElement<HTMLElement>('debug-carry'),
       apex: requireElement<HTMLElement>('debug-apex'),
+      dist: requireElement<HTMLElement>('debug-dist'),
+      peak: requireElement<HTMLElement>('debug-peak'),
+      side: requireElement<HTMLElement>('debug-x'),
     };
   }
   let debugWindowSeconds = 0;
@@ -225,7 +268,7 @@ function boot(): void {
   // --- Pause on hide / blur (open item #14) ---------------------------------
   // Everything freezes while paused. If the tab/window comes back mid-timer,
   // SWING.onResume restarts that swing (same random start + drift, full timer);
-  // an outcome hold resumes its remaining time.
+  // FLIGHT / ROLL / RESULT resume exactly where they stopped.
   let paused = false;
   let lastTimeMs = performance.now();
 
@@ -251,8 +294,9 @@ function boot(): void {
   });
 
   // --- Render loop --------------------------------------------------------
-  // Allocation-free hot path: numbers only, plus the timer-bar transform writes
-  // and debug textContent writes at most twice per second while the overlay is on.
+  // Allocation-free hot path: numbers only, plus the timer-bar transform writes,
+  // counter textContent writes on integer change, and debug textContent writes
+  // at most twice per second while the overlay is on.
   const frame = (nowMs: number): void => {
     let frameSeconds = (nowMs - lastTimeMs) / 1000;
     lastTimeMs = nowMs;
@@ -262,16 +306,18 @@ function boot(): void {
 
     const dt = frameSeconds > MAX_DELTA_SECONDS ? MAX_DELTA_SECONDS : frameSeconds;
 
-    // 1. State logic (READY waits; SWING samples input / steps the crosshair /
-    //    runs the hold; may transition).
+    // 1. State logic (may transition: SWING expiry → FLIGHT/RESULT, landing →
+    //    ROLL, stop → RESULT, hold elapsed → READY).
     transition(current.update(dt));
 
     // 2. Sync the 3D aiming rig from the crosshair logic state.
     stage.setAim(crosshair.x, crosshair.y, crosshair.tiltRadians);
 
-    // 3. M2's steering feedback + M3's timer bar exist only while the timer runs;
-    //    in READY / outcome hold the indicator is cleared (and CSS hides it).
-    const steering = current === swing && swing.isSteering();
+    // 3. Sync the 3D ball + blob shadow from the ball simulation.
+    stage.setBall(sim.x, sim.y, sim.z);
+
+    // 4. M2's steering feedback + M3's timer bar exist only while the timer runs.
+    const steering = current === swing;
     if (steering) {
       ui.setSteering(steer.x, steer.y);
       ui.updateTimerBar(
@@ -285,7 +331,7 @@ function boot(): void {
     stage.update(dt, camera);
     renderer.render(stage.scene, camera);
 
-    // 4. Timer bar anchor: projected from the ball's world position once the
+    // 5. Timer bar anchor: projected from the ball's world position once the
     //    camera matrices are current (after render). One compositor transform.
     if (steering) {
       ui.placeTimerBar(camera, ballCentreY, viewportWidth, viewportHeight);
@@ -304,9 +350,15 @@ function boot(): void {
         debugReadout.radius.textContent = `${(crosshair.radius * 100).toFixed(1)}%`;
         debugReadout.start.textContent = `${formatSigned(ctx.startX)}, ${formatSigned(ctx.startY)}`;
 
-        const phaseName = current === ready ? 'READY' : swing.isSteering() ? 'SWING' : 'HOLD';
-        debugReadout.state.textContent = phaseName;
+        // Current phase: READY / SWING / FLIGHT / ROLL / RESULT.
+        debugReadout.phase.textContent = current.name;
         debugReadout.timer.textContent = current === swing ? `${crosshair.remainingSeconds.toFixed(2)}s` : '--';
+
+        // Live ball telemetry, sampled from the M4 simulation: horizontal
+        // distance from the tee, latched apex above the ground, signed lateral offset.
+        debugReadout.dist.textContent = `${sim.distanceM.toFixed(2)} m`;
+        debugReadout.peak.textContent = `${sim.apexM.toFixed(2)} m`;
+        debugReadout.side.textContent = `${sim.lateralM < 0 ? '-' : '+'}${Math.abs(sim.lateralM).toFixed(2)} m`;
 
         const outcome = ctx.outcome;
         if (outcome !== null) {
