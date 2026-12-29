@@ -315,7 +315,7 @@ Full loop (RESULT → fly-back → READY, any-key skip — the skip shortens the
 - **A real hole, not a floating field:** hitting down a **tree-lined fairway corridor** — forest on both sides — that opens to a **putting green with the hole and flag in the middle**; trees behind the green as well.
 - **Grass zones, three deep:** **fairway** → **fringe** (visibly higher grass, but not punishing rough) ringing it → **rough** everywhere else. Natural gameplay tie-in for later: per-surface roll friction (the rough should kill rollout).
 - **Fairway shape:** natural contour variation — edges wander, no perfect straight lines or rectangles.
-- **Striping:** much wider, realistic mower stripes relative to the ball — real fairway stripes are metres wide. Interim change queued (user, 2026-12-29): `scene.ground.stripeWidthM` **0.12 → 3.0** lands with the post-M7 Phase 1 review commit (the M7 session owns the tree until then); wandering stripe direction and contour-following stripes come with the full hole build.
+- **Striping:** much wider, realistic mower stripes relative to the ball — real fairway stripes are metres wide. Interim change landed with the post-M7 Phase 1 review (user, 2026-12-29): `scene.ground.stripeWidthM` **0.12 → 3.0**; wandering stripe direction and contour-following stripes come with the full hole build.
 - **Terrain:** subtle slopes and undulations overall, sitting in the bottom of a **shallow valley** whose sides slope more steeply toward the distance on both sides.
 - **Sky:** fog dissolves to **sky blue** — a soft sky — instead of black, with **subtle white clouds in the distance**. (The CSS vignette may want a deep-blue tint once the sky lands; keep it subtle.)
 

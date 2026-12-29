@@ -941,7 +941,7 @@ export const config: GameConfig = {
     },
     ground: {
       sizeM: 2000, // M6 changed value: 300 → 2000 — the flight fog opens the view past the old ±150 m edge; ±1000 m keeps every shot (perfect ≈ 185 m) on turf. Still 2 triangles; texture repeat scales with sizeM
-      stripeWidthM: 0.12, // chosen default: chunky cartoon stripes from foreground to mid-field
+      stripeWidthM: 3.0, // user decision (2026-12-29): realistic fairway-scale stripes, metres wide (~70 ball diameters) — was 0.12 (toy-scale); wandering stripe direction comes with the full hole build
       stripeAngleDeg: 0, // chosen default: stripes run straight downrange
       stripeColorA: '#a3e4a1', // chosen default: pastel green A
       stripeColorB: '#96d995', // chosen default: pastel green B (close to A)

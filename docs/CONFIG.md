@@ -256,7 +256,7 @@ Fixed tee position, one eased re-aim at FLIGHT enter to frame the whole closed-f
 | Key | Units | Default | What it does |
 |---|---|---|---|
 | `sizeM` | m | `2000` | Side length of the square ground plane (±1000 m keeps every shot on turf; fog hides the edges). Still 2 triangles. |
-| `stripeWidthM` | m | `0.12` | Width of one mowing stripe. |
+| `stripeWidthM` | m | `3.0` | Width of one mowing stripe — realistic fairway scale (metres wide; 0.12 was toy-scale). |
 | `stripeAngleDeg` | degrees | `0` | Stripe direction (0 = stripes run downrange along −Z). |
 | `stripeColorA` | CSS hex | `'#a3e4a1'` | Pastel green A. |
 | `stripeColorB` | CSS hex | `'#96d995'` | Pastel green B (close to A). |
