@@ -1,0 +1,336 @@
+# Golf Hackers — Build Plan
+
+**Version:** 0.1 · **Date:** 2026-12-29 · **Status:** Planning complete (5 design decisions locked, see §13) — ready to start M0.
+
+A cartoon 3D golf shot simulator for the browser. One input starts the swing, then you herd a drifting crosshair as close to the sweet spot as you can before the timer dies. Where the crosshair sits when time runs out decides whether you stripe it, top it, chunk it, slice it, hook it or shank it — then a drone camera chases the ball downrange.
+
+---
+
+## 1. Guiding principles
+
+- **Every milestone ships something runnable.** The plan below is ordered so each step produces a page you can open, play with, and judge.
+- **Smoothness over fidelity.** Flat cartoon look, tiny GPU budget, 60fps floor on integrated graphics.
+- **Everything gameplay-defining is config.** Club distances, zone sizes, timer, drift, camera, animation feel — one typed file, no magic numbers buried in code.
+- **Physics follows real strike-location research where it's fun** (toe hooks, heel slices, thin shots stay low, fat shots pop up) and is configurable where it isn't. Sources: `docs/research.md`.
+
+## 2. Tech stack & repo
+
+| Layer | Choice | Why |
+|---|---|---|
+| Rendering | Three.js (WebGL2) on an HTML5 canvas | Per brief; mature; comfortably fast on integrated GPUs |
+| Language | TypeScript (strict) | Typed config, safe refactors |
+| Build / dev server | Vite | Instant HMR, zero config, tiny output |
+| Package manager | npm (Node 24 present on this machine) | No extra tooling to learn |
+| UI overlays | HTML/CSS layered over the canvas (counters, labels, timer bar, key indicator) | Crisp text at zero GPU cost, responsive for free |
+| Game flow | Plain finite state machine | Small game; no framework needed |
+| Testing | Manual checklists per milestone + seeded determinism; pure-TS unit tests for the impact model (it's a math module — cheap to test) | Keeps the loop light |
+
+Repo: `main` branch, origin `https://github.com/Ellfish/golf-hackers`, trunk-based; a commit (or a few) per milestone, message prefix `M0:` … `M7:`.
+
+Folder layout (lands with M0):
+
+```
+src/
+  main.ts            entry: canvas, loop, state machine wiring
+  config.ts          ALL tunables (typed, with defaults + inline docs)
+  states/            ready.ts, swing.ts, impact.ts, flight.ts, roll.ts, result.ts, flyback.ts
+  systems/           input.ts, crosshair.ts, impact-model.ts, ballistics.ts, trail.ts, camera.ts, ui.ts, rng.ts
+  view/              scene.ts, ball.ts, club.ts, ground.ts, rings.ts
+  styles/            ui.css, vignette.css
+```
+
+## 3. Art direction — "Normal Golf Game" vibe
+
+Flat-shaded, low-poly cartoon: bold simple shapes, no realistic textures, whimsical and clean. A pastel green field with subtle mowing stripes flows into a pure black void via fog — the world floats in darkness, so the required black background does double duty as style *and* performance. White dimpled ball, chunky simplified club head with a shaft stub that fades out halfway up. UI: chunky rounded sans-serif, generous spacing, colour-coded shot labels. Static subtle vignette (CSS overlay). **No** depth-of-field, dynamic exposure, or shadow maps — a soft dark blob under the ball sells height instead.
+
+## 4. Game loop — finite states
+
+```
+READY ──any key/tap──▶ SWING ──timer expires──▶ IMPACT ──▶ FLIGHT ──▶ ROLL ──▶ RESULT ──▶ FLY-BACK ──▶ READY
+```
+
+- **READY** — ball teed at origin, camera at initial framing, "press any key / tap" prompt. Any keydown or pointerdown → SWING.
+- **SWING** — timer bar drains (`swing.timerSeconds`); crosshair spawns at a random position and drifts; player herds it. No early lock-in — the timer always runs out; that's the pressure (flagged as open item #6).
+- **IMPACT** — club face sweeps in (`anim.clubSwingMs`), outcome computed from the crosshair position sampled at expiry, rings flash the outcome colour, label pops. Whiff (MISS) plays the club passing over the ball.
+- **FLIGHT** — ball integrates the solved trajectory + lateral curve; trail follows; drone camera chases after `follow.delaySeconds`; counters count up (apex latches at its maximum, never animates back down).
+- **ROLL** — ground friction decelerates the ball; distance counter keeps counting; good/perfect shots roll longer.
+- **RESULT** — label + final numbers hold ~2.2s; any input skips.
+- **FLY-BACK** — camera animates back to the tee framing (decision #4); ball re-teed at origin (decision #2); UI resets.
+- Tab blur/hide pauses everything; a swing in progress restarts on refocus.
+
+## 5. The swing minigame
+
+**The ball IS the target.** A thin ring around the ball marks the target edge; a faint inner ring marks the good zone; a small centre ring marks the sweet spot. All diegetic (world-space, billboarded), sizes in config as % of ring radius.
+
+**Crosshair dynamics** — fixed 120Hz substeps (deterministic under frame jitter):
+
+```
+a   = inputForce · inputDir + drift(t)        // radii/s²
+v  += a · dt;  v *= exp(−damping · dt)        // damped, frame-rate independent
+p  += v · dt;  p  = clampToUnitCircle(p)      // crosshair stays inside the target
+```
+
+- **Input:** arrows + WASD (combined; diagonal normalised). Touch = relative drag (decision #3): finger delta maps to `inputDir`, works in any grip, nothing occludes the ball.
+- **Drift:** layered sine noise per axis (3 sines, random phases per shot, `driftFrequency`), scaled by `driftStrength` — smooth wander that occasionally insists. No frame-to-frame jitter.
+- **Random start:** uniform angle, radius in `[startRadiusMinPct, startRadiusMaxPct]` (40–80% default) — never dead centre, never on a rim.
+- **Timer bar:** centred under the ball's screen position; drains full→empty; pulses in the last ~0.5s (config).
+- **Only the final position matters** — crosshair speed is irrelevant to the outcome.
+
+## 6. Impact model — crosshair → shot (researched)
+
+**Geometry.** The crosshair's offset from centre = where the club's sweet spot ends up relative to the ball. The contact point on the face is the mirror image:
+
+- crosshair **up** ⇒ struck **low** on the face (thin → eventually top); crosshair **down** ⇒ struck **high** on the face (dead-high → eventually chunk)
+- crosshair **left** ⇒ struck toward the **toe**; crosshair **right** ⇒ struck toward the **heel** (hosel at the far right rim = shank)
+- Right-handed golfer, camera behind the ball, downrange = −Z.
+
+Normalise the crosshair to `p = (x, y)`, `|p| ≤ 1` in ring-radius units; `r = |p|`.
+
+### 6.1 Zones (defaults — all % of ring radius, one decimal, all in config)
+
+| Zone | Trigger (default) | Label |
+|---|---|---|
+| Sweet spot | `r ≤ 8.0%` | PERFECT |
+| Good ring | `r ≤ 30.0%` | GOOD |
+| Top band | `y > 70.0%` | TOP |
+| Miss band | `y > 92.0%` | MISS (whiff, 0 m) |
+| Chunk band | `y < −85.0%` | CHUNK |
+| Slice band (heel) | `x > 62.0%` | SLICE |
+| Shank band (hosel) | `x > 88.0%` | SHANK |
+| Hook band (toe) | `x < −62.0%` | HOOK |
+
+Precedence (safety net — the bands are mutually exclusive by geometry): `MISS > SHANK > TOP > CHUNK > HOOK > SLICE > GOOD > PERFECT`. Outside the good ring with no band: label by **dominant flaw** (`|y| > |x|` ⇒ TOP if `y > 0` else CHUNK; otherwise HOOK if `x < 0` else SLICE). Every possible position gets exactly one label.
+
+### 6.2 Shot parameters by outcome
+
+Defaults for the 7-Iron (carry 160 m / apex 30 m); every number configurable; within a zone, severity interpolates smoothly (smoothstep) from the zone edge toward its extreme.
+
+| Outcome | Carry | Apex | Roll | Start direction | In-flight curve |
+|---|---|---|---|---|---|
+| PERFECT | 100% | 100% | long | 0° | none |
+| GOOD | 84→100% | 88→100% | medium | ~0° | none |
+| Thin (`y>0`, no band) | 55→85% ↓ | 45→75% ↓ | LONG (runs out) | 0° | none |
+| TOP band | 12→35% | 2→8% | dominant | ±3° | mild |
+| MISS band | 0 | 0 | — | — | — |
+| High-face (`y<0`, no band) | 55→85% ↓ | 100→115% ↑ | short | 0° | none |
+| CHUNK band | 5→18% | band edge 10→35% steep pop-up → bottom rim ~2% dribble | none (sticks) | ±3° | mild |
+| Heel (`x>0`, no band) | 65→85% ↓ | 85→95% | medium | 0→−8° (starts LEFT) | right, growing |
+| SLICE band | 45→65% | 75→90% | short | −5→−10° (LEFT) | right, strong |
+| SHANK band | 8→20% | 5→15% | tiny | +25→+35° (hard RIGHT) | right, mild |
+| Toe (`x<0`, no band) | 70→88% ↓ | 90→100% | medium | 0→+8° (starts RIGHT) | left, growing |
+| HOOK band | 50→70% | 80→95% | short | +5→+10° (RIGHT) | left, strong |
+
+**Why these directions** (decision #1 — research-accurate; full sources in `docs/research.md`):
+
+- **Toe** strikes twist the face open: ball **starts slightly RIGHT**, gear-effect spin **curves it LEFT** into a hook (Adam Young, Tutelman, USGTF: "toe strikes with a square clubface and path result in a hook the majority of times").
+- **Heel** strikes close the face: **starts slightly LEFT**, **curves RIGHT** into a slice. Pure hosel contact = **SHANK**: hard right, low, very little distance.
+- **High-face** contact effectively adds loft: launches **HIGHER** with less spin but shorter (irons). This answers the brief's open question for the "lower (bottom) of centre" case: **height goes up, distance comes down.**
+- **Low-face / leading-edge** contact launches **LOWER** — thin shots stay low and run. Extreme: the rim bands (TOP / MISS / CHUNK) per the brief.
+- **Chunk** (ground first): turf strips speed — steep pop-up landing well short; near-total chunks barely get airborne (severity-based shape, decision #5).
+
+### 6.3 From table to trajectory
+
+Carry `C` and apex `A` (metres) come from the club config scaled by the table. Solve the launch vector from a vacuum parabola — deterministic and honours the config numbers exactly:
+
+```
+θ  = atan(4A / C)            // launch angle
+v₀ = √(2·g·A) / sin θ        // launch speed
+```
+
+- **Start direction** = bulge offset (degrees, from the table) rotated about Y.
+- **In-flight curve** = constant lateral acceleration `a = curveAccelPerRadius · severity` (sign from the table), capped.
+- **Noise:** non-perfect shots get ±`mistakeNoisePct` (2%) on carry/apex so repeats aren't identical; PERFECT is deterministic.
+- *Known simplification:* a vacuum parabola at 160 m / 30 m launches at ~37° (real 7-irons launch ~16° but ride spin-lift). It reads fine as a cartoon arc; if playtesting says "too loopy", add light drag+lift and keep the config numbers as fit targets.
+- *Calibration:* tour 7-iron ≈ 161 m carry / ~30 m apex — our defaults sit just under "tour perfect".
+
+**Roll.** On landing, roll speed = horizontal landing speed; deceleration = per-outcome friction (good/perfect lowest, chunk effectively infinite). Low running shots land shallow ⇒ naturally long roll; steep pop-ups stop fast. **Distance counter = carry + roll**, frozen when the ball stops.
+
+## 7. Camera
+
+Everything in config (§9). Defaults are first guesses — this is the block the brief expects to refine by eye.
+
+- **Initial framing:** `pos (0, 1.5, 5.2)` behind the teed ball, `lookAt (0, 0.9, −8)`, `fov 52°`. Ball centre-frame, field sweeping away behind it.
+- **Drone follow:** after `follow.delaySeconds` (0.45 s — "let the ball start flying before the camera moves"), chase target = ball + `offset (0, 3.5, 10)` (behind/above). Position and lookAt smoothed with frame-rate-independent damped lerp: `x += (target − x) · (1 − e^(−k·dt))`, `posStiffness 3.0`, `lookStiffness 4.5`. FOV eases 52°→55°.
+- **Fly-back** (decision #4): after RESULT, animate back to the initial framing over ~1.5 s, eased in-out cubic — a graceful walk back to the tee.
+- **Vignette:** CSS radial-gradient overlay, strength 0.35, static. No DoF, no exposure adaptation.
+
+## 8. UI elements
+
+| Element | Behaviour |
+|---|---|
+| Ball + target rings | Diegetic world-space quads around the ball; perfect/good rings faintly visible; flash the outcome colour at impact |
+| Crosshair | Chunky reticle with black outline; tilts slightly with velocity; speed never affects outcome |
+| Timer bar | Centred under the ball; drains full→empty; pulses near zero |
+| Arrow-key indicator | Top-left cluster; pressed keys light up; on touch, replaced by a small "drag to steer" hint |
+| Distance counter | Top-right, LARGE; counts up during flight + roll (damped); whole metres |
+| Apex counter | Top-right, smaller, directly under distance; counts up and **latches at max** |
+| Shot label | Big colour-coded word (PERFECT / GOOD / TOP / CHUNK / SLICE / HOOK / SHANK / MISS), pops in at impact, stays through flight |
+| Trail | Line strip of the last ~96 ball positions, fading tail |
+| Result | Label + final numbers hold ~2.2 s; any input skips |
+
+Layout adapts to any viewport (portrait/landscape, safe-area insets for notches). Overlays are HTML/CSS so they reflow for free.
+
+## 9. Configuration — one typed file: `src/config.ts`
+
+```ts
+export interface ClubConfig {
+  id: string;  name: string;        // e.g. '7i', '7 Iron'
+  maxCarryM: number;               // perfect-shot carry, metres (160)
+  maxApexM: number;                // perfect-shot apex, metres  (30)
+  rollFriction: number;            // m/s² deceleration while rolling
+}
+
+export interface ZonesConfig {     // all % of target-ring radius, 1 decimal
+  perfectRadiusPct: number;        // 8.0   – brief item 3
+  goodRadiusPct: number;           // 30.0  – brief item 4
+  topBandPct: number;              // 70.0
+  missBandPct: number;             // 92.0  – brief item 2 (miss margin)
+  chunkBandPct: number;            // 85.0  – brief item 2 (chunk margin)
+  sliceBandPct: number;            // 62.0
+  shankBandPct: number;            // 88.0  – brief item 2 (shank margin)
+  hookBandPct: number;             // 62.0
+}
+
+export interface SwingConfig {
+  timerSeconds: number;            // 3.5   – brief item 5
+  inputForce: number;              // radii/s²
+  driftStrength: number;           // radii/s²
+  driftFrequency: number;          // Hz of layered sine noise
+  damping: number;                 // per-second velocity damping
+  startRadiusMinPct: number;       // 40.0  – random start annulus
+  startRadiusMaxPct: number;       // 80.0
+}
+
+export interface CameraConfig {    // brief item 6
+  initial: { pos: Vec3; lookAt: Vec3; fov: number };
+  follow:  { delaySeconds: number; offset: Vec3; posStiffness: number; lookStiffness: number; flightFov: number };
+  flyBack: { seconds: number; easing: 'inOutCubic' };
+  vignette: { strength: number };
+}
+
+export interface AnimConfig {      // brief item 7
+  clubSwingMs: number;             // 220  – club face sweeps in
+  impactFlashMs: number;           // 120
+  labelPopMs: number;              // 250
+  counterLerp: number;             // 8    – per-second counter smoothing
+  resultHoldSeconds: number;       // 2.2
+  trail: { points: number; fadeSeconds: number };  // 96, 1.2
+}
+
+export interface PhysicsConfig {
+  gravity: number;                 // 9.81
+  bulgeDegPerRadius: number;       // start-direction degrees per unit offset
+  curveAccelPerRadius: number;     // lateral accel per unit severity (m/s²)
+  mistakeNoisePct: number;         // 2 – variance on non-perfect shots
+}
+
+export interface GameConfig {
+  clubs: ClubConfig[];             // starts with one entry: 7 Iron
+  activeClubId: string;
+  zones: ZonesConfig;  swing: SwingConfig;  camera: CameraConfig;
+  anim: AnimConfig;     physics: PhysicsConfig;
+  debug: { overlay: boolean; seed?: number; forceZone?: string };
+}
+```
+
+Brief's seven configurables → `clubs[].maxCarryM / maxApexM` (1), `zones.*BandPct / missBandPct` (2), `zones.perfectRadiusPct` (3), `zones.goodRadiusPct` (4), `swing.timerSeconds` (5), `camera.*` (6), `anim.*` (7). Plus URL overrides: `?debug=1` (FPS, crosshair x/y, zone, computed shot), `?seed=n` (deterministic drift + start), `?zone=shank` (force a final crosshair position — the test harness).
+
+## 10. Milestones
+
+Each milestone ends runnable, committed, and testable.
+
+### M0 — Scaffold & render loop
+**Goal:** the app boots.
+Vite + TS + Three.js; fullscreen black canvas; viewport/resize handling; clamped delta-time loop; `?debug=1` FPS overlay.
+**Run & test:** `npm run dev` → black fullscreen canvas holding 60fps; resize/orientation clean.
+
+### M1 — Tee scene & framing
+**Goal:** the stage.
+Ground plane (canvas-generated stripe texture, fog to black), dimpled white ball (generated dimple texture), toon lighting, blob shadow, vignette overlay, camera framing driven entirely by config.
+**Run & test:** framed tee view; edit camera numbers in `config.ts`, see the change on save.
+
+### M2 — Aiming sandbox
+**Goal:** the interface, without the game.
+Target rings around the ball (edge ring + faint good ring + sweet-spot ring), crosshair, arrow keys + WASD + relative-drag touch input, on-screen key indicator, crosshair clamped to the circle.
+**Run & test:** steer the crosshair everywhere, smoothly; keys light up; touch drag works on a phone.
+
+### M3 — Swing minigame
+**Goal:** the core loop is playable.
+Any key/tap starts the swing; timer bar drains; random crosshair start; drift active; herding works; timeout samples the position and classifies the outcome; label + debug readout (normalised x/y, zone, would-be carry/apex). R restarts.
+**Run & test:** play repeatedly; with `?debug=1&zone=shank` (etc.) force and verify every classification.
+
+### M4 — Ball flight & outcome
+**Goal:** the payoff.
+Impact model implemented (zones → carry/apex/dir/curve/roll + noise), launch solver, flight integration, trail, landing + roll with per-outcome friction, top-right counters (distance counts up through flight and roll; apex counts up and latches), label persists. Camera still static.
+**Run & test:** seeded shots from every zone produce visibly distinct shapes (hook curls left, slice right, top runs low, chunk pops and dies, shank rockets right, whiff nothing); counters behave.
+
+### M5 — Club & impact animation
+**Goal:** the strike moment.
+Club head (face + shaft stub fading halfway) sweeps in from the bottom of screen over `clubSwingMs`; impact flash; rings flash the outcome colour; whiff animation for MISS (club passes over the ball, ball stays).
+**Run & test:** the strike reads clearly and feels snappy; timing tweakable in config.
+
+### M6 — Drone camera
+**Goal:** the ride.
+After `follow.delaySeconds`, damped chase (configurable stiffness/offset/FOV); after the result hold, animated fly-back to the tee framing.
+**Run & test:** the full shot experience end-to-end; follow has pleasing lag; zero jitter; all camera params in config.
+
+### M7 — Flow, polish & perf pass
+**Goal:** it's a game.
+Full loop (RESULT → fly-back → READY, any-key skip), label/counter animations, mobile portrait + landscape layout with safe areas, pause on blur, perf pass (pixel-ratio cap, draw-call audit, allocation-free hot loop), README quick start + controls, config documentation.
+**Run & test:** complete loop on the target laptop **and** a phone; sustained 60fps; `npm run build` produces a working `dist/`.
+
+### Backlog (post-M7, in rough priority order)
+1. Club selection — driver / wedge / putter (the config is already a table)
+2. Hazards — water, bunkers, out-of-bounds
+3. A green with hole + flag, and scoring
+4. Sound
+5. Left-handed mirror, difficulty ramp (drift speed per shot), shot history
+
+## 11. Test plan
+
+- **Per milestone:** the "Run & test" criteria above are the acceptance bar; don't start the next milestone with them failing.
+- **Determinism:** seeded RNG (`?seed=`) + forced zone (`?zone=`) make every outcome reproducible — a scripted sweep of all 8 labels runs in seconds.
+- **Impact-model unit tests** (M4): pure function from `(x, y)` → shot params; assert zone boundaries, precedence, latched apex, monotone severity curves.
+- **Devices:** the target integrated-graphics laptop + one phone (touch, portrait and landscape).
+- **Perf budget:** 60fps floor (vsync'd), average frame < 12 ms, draw calls < 60, triangles < 100k, `pixelRatio ≤ 1.5`, zero allocations in the hot loop (pooled trail/particles). If a device dips: auto-fallback to pixelRatio 1.0 and shorter trail.
+- **Manual edge sweep:** diagonal input, held key at swing start, resize mid-flight, blur mid-timer, rapid restarts, whiff, deliberate rim-camping (shank on purpose), ultra-wide and portrait viewports.
+
+## 12. Assumptions
+
+- Right-handed golfer; camera behind the ball; hosel on the lower-left of the clubhead from that view; a `handedness` flag can mirror everything later.
+- Metres everywhere; 1 world unit = 1 m; ball at real scale (~43 mm) framed close so it reads as the target.
+- One club at first — the **7 Iron** (160 m / 30 m); the config is already a club table.
+- Flat, effectively infinite green (repeating texture + fog); no out-of-bounds in v1.
+- English UI; no audio in v1.
+
+## 13. Decisions log & open questions
+
+### Decisions locked (2026-12-29)
+
+1. **Toe/heel mapping: research-accurate.** Crosshair left (toe) starts right then hooks left; crosshair right (heel) starts left then slices right; extreme heel = shank hard right. Signs stay configurable if the feel ever needs flipping.
+2. **Next shot: reset to the tee** (camera flies back, ball re-teed at origin).
+3. **Touch steering: relative drag** (finger delta applies force like arrow keys).
+4. **Between shots: animated fly-back** (~1.5 s eased drone move, not a cut).
+5. **Chunk shape: severity-based** — mildly fat pops up steep and short; rim-level chunk is a low dribble.
+
+### Open items (defaults chosen — veto any before/while building)
+
+6. **No early lock-in:** the timer always runs its full course (per the brief's wording). Alternative: allow Space/tap to finish early and sample immediately.
+7. **Label precedence:** bands first (MISS > SHANK > TOP > CHUNK > HOOK > SLICE), then dominant flaw outside the good ring. TOP covers the thin→top spectrum; CHUNK covers the fat→chunk spectrum (no separate "thin"/"fat" labels in v1).
+8. **Boundaries:** bands use strict `>`; rings use `≤` — a point exactly on a threshold always resolves to the milder zone.
+9. **Timer-end sampling:** the crosshair position is sampled on the last fixed substep at/before expiry — deterministic regardless of frame hitches.
+10. **Held key at swing start** applies force immediately (no dead-time).
+11. **"Any key"** means any keydown we receive (arrows included); browser-reserved keys (F5, etc.) can't be intercepted — accepted.
+12. **Multi-touch:** only the first touch steers; extra touches ignored.
+13. **Blur mid-swing:** pause on hide; refocus restarts that swing (timer resets).
+14. **Whiff:** club still swings through, ball stays, label MISS, counters read 0.
+15. **Camping the rim** to force a shank/chunk on purpose is allowed — player's choice, and funny.
+16. **Counters:** distance = carry + roll (whole metres); apex latches at max (whole metres, never decreases).
+17. **Degenerate solver inputs:** clamp min carry 1 m / min apex 0.2 m so dribbles and tops can't produce NaN.
+18. **Difficulty:** fixed drift in v1 (config); ramping is backlog.
+19. **Colour-blind support:** labels are text as well as colour, which covers the basics; a full pass is backlog.
+
+## 14. References
+
+- Original brief: [`PROMPT.md`](PROMPT.md) (verbatim)
+- Golf strike physics research + sources: [`docs/research.md`](docs/research.md)
