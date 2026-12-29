@@ -128,16 +128,21 @@ function placeTrees(): TreeSpot[] {
   }
 
   // --- Backdrop band behind the green ---------------------------------------
-  for (let x = -cfg.backdropWidthM; x <= cfg.backdropWidthM; x += cfg.spacingM * 1.4) {
-    const density = noise1(x / (cfg.densityScaleM * 0.8) + 40.3, seed);
-    if (density < cfg.densityThreshold - 0.02) continue;
-    const z = greenZ - 12 - rng() * cfg.backdropDepthM;
-    spots.push({
-      x: x + (rng() - 0.5) * 5,
-      z,
-      scale: cfg.scaleMin + rng() * (cfg.scaleMax - cfg.scaleMin) * 1.15,
-      blob: rng() < cfg.blobShare,
-    });
+  // M9.1 (user review): a much thicker wall than the lining — a jittered
+  // columns × rows GRID at its own tighter spacing, with rare noise gaps only.
+  const bdSpacing = Math.max(1.5, cfg.backdropSpacingM);
+  const rows = Math.max(1, Math.round(cfg.backdropDepthM / bdSpacing));
+  for (let x = -cfg.backdropWidthM; x <= cfg.backdropWidthM; x += bdSpacing) {
+    for (let row = 0; row < rows; row += 1) {
+      const density = noise1(x / (cfg.densityScaleM * 0.8) + row * 7.31 + 40.3, seed);
+      if (density < cfg.backdropDensityThreshold) continue; // rare gaps only
+      spots.push({
+        x: x + (rng() - 0.5) * bdSpacing,
+        z: greenZ - 12 - (row + rng() * 0.8) * bdSpacing,
+        scale: cfg.scaleMin + rng() * (cfg.scaleMax - cfg.scaleMin) * 1.15,
+        blob: rng() < cfg.blobShare,
+      });
+    }
   }
 
   return spots;

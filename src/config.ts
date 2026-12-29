@@ -691,9 +691,8 @@ export interface TurfConfig {
   /** Along-corridor distance where the corridor fades in (behind the tee), metres. */
   corridorStartM: number;
   corridorStartBlendM: number;
-  /** Along-corridor distance where the corridor fades out (behind the green), metres. */
+  /** Along-corridor distance where the corridor ends — the green's far edge; the fringe ring closes behind it, metres. */
   corridorEndM: number;
-  corridorEndBlendM: number;
   /** Fairway edge wander: amplitude + wavelengths of two centreline sines, metres / metres. */
   wanderAmpM: number;
   wanderScaleAM: number;
@@ -825,6 +824,10 @@ export interface TreesConfig {
   /** Backdrop band behind the green: half width / depth beyond green + 12 m, metres. */
   backdropWidthM: number;
   backdropDepthM: number;
+  /** Backdrop grid spacing — much tighter than the lining (a wall of forest), metres. */
+  backdropSpacingM: number;
+  /** Backdrop density floor — independent of the lining's clearings (low = near-solid). */
+  backdropDensityThreshold: number;
   /** Share of the blob archetype (rest are conifers). */
   blobShare: number;
 }
@@ -1429,8 +1432,7 @@ export const config: GameConfig = {
       corridorHalfWidthM: 27, // M9 new key: playable corridor half width about the wandering centreline, metres (the physics plane)
       corridorStartM: 0, // M9 new key: corridor fade-in along the hole, metres (0 = the tee; rough behind the tee)
       corridorStartBlendM: 10, // M9 new key: corridor fade-in blend, metres
-      corridorEndM: 206, // M9 new key: corridor fade-out distance, metres (just past the green; rough behind it)
-      corridorEndBlendM: 16, // M9 new key: corridor fade-out blend, metres
+      corridorEndM: 191.5, // M9.1 (user review): corridor end = the green's far edge (centre 184.9 + radiusX 6.5) — the fringe ring now CLOSES behind the green, then rough, then the thick backdrop forest. Was 206 + a 16 m blend, which left fairway running past the green; corridorEndBlendM removed (the end uses the same fringe/rough blends as the sides)
       wanderAmpM: 9, // M9 new key: fairway edge wander amplitude, metres (peak offset of the centreline)
       wanderScaleAM: 60, // M9 new key: wander sine A wavelength, metres
       wanderScaleBM: 37, // M9 new key: wander sine B wavelength, metres
@@ -1468,6 +1470,8 @@ export const config: GameConfig = {
       colourJitter: 0.18, // M9 new key: per-instance colour jitter, 0–0.5
       backdropWidthM: 55, // M9 new key: backdrop band half width behind the green, metres
       backdropDepthM: 26, // M9 new key: backdrop band depth beyond green + 12 m, metres
+      backdropSpacingM: 4.5, // M9.1 (user review): backdrop grid spacing, metres — much tighter than the lining (a jittered columns x rows grid now, not one sparse row)
+      backdropDensityThreshold: 0.15, // M9.1 (user review): backdrop density floor (the lining keeps 0.38 with clearings; 0.15 = near-solid wall, rare gaps only)
       blobShare: 0.62, // M9 new key: share of the blob archetype (rest conifers)
     },
     // M9 green + cup + flag + the bounded hole-out catch (new keys; PLAN §10 M9).

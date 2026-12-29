@@ -153,8 +153,7 @@ function injectTurfShader(material: THREE.MeshToonMaterial): void {
       ),
     };
     shader.uniforms.uCorridorB = {
-      value: new THREE.Vector4(
-        turf.corridorEndBlendM,
+      value: new THREE.Vector3(
         turf.fringeWidthM,
         turf.fringeBlendM,
         turf.roughBlendM,
@@ -201,7 +200,7 @@ uniform vec4 uWanderB;
 uniform vec4 uEdgeA;
 uniform vec4 uEdgeB;
 uniform vec4 uCorridor;
-uniform vec4 uCorridorB;
+uniform vec3 uCorridorB;
 uniform vec4 uTurfLook;
 uniform vec4 uGreenGeom;
 uniform vec3 uGreenLook;
@@ -230,13 +229,17 @@ vec3 turfColor(vec2 p) {
               + uEdgeA.x * sin(uEdgeA.y * p.y + uEdgeA.z)
               + uEdgeB.x * sin(uEdgeB.y * p.y + uEdgeB.z);
   float d = abs(p.x - cl);                   // distance from the wandering centreline
-  float mask = smoothstep(uCorridor.y - uCorridor.z, uCorridor.y, alongC)
-             * (1.0 - smoothstep(uCorridor.w, uCorridorB.x, alongC));
+  // M9.1 (user review): the corridor END closes like an edge — the outside
+  // distance is the lateral overshoot OR the overshoot past corridorEnd (the
+  // green's far edge), so the fringe ring wraps behind the green and the rough
+  // follows it. No fairway running past the green.
+  float dOut = max(d - halfW, alongC - uCorridor.w); // signed distance outside the corridor (sides OR end)
+  float mask = smoothstep(uCorridor.y - uCorridor.z, uCorridor.y, alongC);
 
-  // Three zones out from the wandering edge: fairway → fringe → rough.
-  float fFair = 1.0 - smoothstep(halfW - uCorridorB.z, halfW, d);
-  float fFringe = smoothstep(halfW - uCorridorB.z, halfW, d)
-    * (1.0 - smoothstep(halfW + uCorridorB.y, halfW + uCorridorB.y + uCorridorB.w, d));
+  // Three zones out from the corridor boundary (sides and end alike): fairway → fringe → rough.
+  float fFair = 1.0 - smoothstep(-uCorridorB.y, 0.0, dOut);
+  float fFringe = smoothstep(-uCorridorB.y, 0.0, dOut)
+    * (1.0 - smoothstep(uCorridorB.x, uCorridorB.x + uCorridorB.z, dOut));
   float nFair = gvnoise(p / uMottleScale);
   // Mower stripes whose direction FOLLOWS the corridor's wander: the phase is
   // driven from the centre-relative coordinate, not world x (PLAN §10).
