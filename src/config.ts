@@ -239,7 +239,7 @@ export const config: GameConfig = {
 
   zones: {
     perfectRadiusPct: 8.0, // PLAN default (§6.1)
-    goodRadiusPct: 30.0, // PLAN default (§6.1)
+    goodRadiusPct: 36.4, // decision #6 (§14): whole ball = good — 30.0 → 36.4 so the good ring equals the ball silhouette at rings radiusMultiple 2.75 (relation: goodRadiusPct = 100 / radiusMultiple)
     topBandPct: 70.0, // PLAN default (§6.1)
     missBandPct: 92.0, // PLAN default (§6.1)
     chunkBandPct: 85.0, // PLAN default (§6.1)

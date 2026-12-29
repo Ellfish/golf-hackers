@@ -50,7 +50,7 @@ READY ──any key/tap──▶ SWING ──timer expires──▶ IMPACT ─�
 ```
 
 - **READY** — ball teed at origin, camera at initial framing, "press any key / tap" prompt. Any keydown or pointerdown → SWING.
-- **SWING** — timer bar drains (`swing.timerSeconds`); crosshair spawns at a random position and drifts; player herds it. No early lock-in — the timer always runs out; that's the pressure (flagged as open item #6).
+- **SWING** — timer bar drains (`swing.timerSeconds`); crosshair spawns at a random position and drifts; player herds it. No early lock-in — the timer always runs out; that's the pressure (flagged as open item #7).
 - **IMPACT** — club face sweeps in (`anim.clubSwingMs`), outcome computed from the crosshair position sampled at expiry, rings flash the outcome colour, label pops. Whiff (MISS) plays the club passing over the ball.
 - **FLIGHT** — ball integrates the solved trajectory + lateral curve; trail follows; drone camera chases after `follow.delaySeconds`; counters count up (apex latches at its maximum, never animates back down).
 - **ROLL** — ground friction decelerates the ball; distance counter keeps counting; good/perfect shots roll longer.
@@ -62,7 +62,7 @@ READY ──any key/tap──▶ SWING ──timer expires──▶ IMPACT ─�
 
 **The ball IS the target.** A thin ring around the ball marks the target edge; a faint inner ring marks the good zone; a small centre ring marks the sweet spot. All diegetic (world-space, billboarded), sizes in config as % of ring radius.
 
-**Ring size (M1 finding):** at the current framing the teed ball spans ~12% of viewport height; a target-ring radius up to ~2.75× the ball radius keeps the whole target in the middle third on desktop and inside the width on a 390 px portrait phone. M2 adds that radius multiple as a config key.
+**Ring size (M1 finding):** at the current framing the teed ball spans ~12% of viewport height; a target-ring radius up to ~2.75× the ball radius keeps the whole target in the middle third on desktop and inside the width on a 390 px portrait phone. M2 adds that radius multiple as a config key. Default `radiusMultiple` 2.75, and with `goodRadiusPct` 36.4 (decision #6) the ball's own silhouette IS the good zone — M2 either draws a faint confirmation halo just beyond the silhouette, or lets the ball edge speak for itself.
 
 **Crosshair dynamics** — fixed 120Hz substeps (deterministic under frame jitter):
 
@@ -93,7 +93,7 @@ Normalise the crosshair to `p = (x, y)`, `|p| ≤ 1` in ring-radius units; `r = 
 | Zone | Trigger (default) | Label |
 |---|---|---|
 | Sweet spot | `r ≤ 8.0%` | PERFECT |
-| Good ring | `r ≤ 30.0%` | GOOD |
+| Good ring | `r ≤ 36.4%` — the ball's own silhouette (decision #6) | GOOD |
 | Top band | `y > 70.0%` | TOP |
 | Miss band | `y > 92.0%` | MISS (whiff, 0 m) |
 | Chunk band | `y < −85.0%` | CHUNK |
@@ -184,7 +184,7 @@ export interface ClubConfig {
 
 export interface ZonesConfig {     // all % of target-ring radius, 1 decimal
   perfectRadiusPct: number;        // 8.0   – brief item 3
-  goodRadiusPct: number;           // 30.0  – brief item 4
+  goodRadiusPct: number;           // 36.4  – brief item 4; = ball silhouette at radiusMultiple 2.75 (decision #6)
   topBandPct: number;              // 70.0
   missBandPct: number;             // 92.0  – brief item 2 (miss margin)
   chunkBandPct: number;            // 85.0  – brief item 2 (chunk margin)
@@ -255,7 +255,7 @@ Ground plane (canvas-generated stripe texture, fog to black), dimpled white ball
 
 ### M2 — Aiming sandbox
 **Goal:** the interface, without the game.
-Target rings around the ball (edge ring + faint good ring + sweet-spot ring), crosshair, arrow keys + WASD + relative-drag touch input, on-screen key indicator, crosshair clamped to the circle.
+Target rings around the ball (edge ring at `radiusMultiple` 2.75; good zone = the ball's silhouette per decision #6, faint halo optional; sweet-spot ring), crosshair, arrow keys + WASD + relative-drag touch input, on-screen key indicator, crosshair clamped to the circle.
 **Run & test:** steer the crosshair everywhere, smoothly; keys light up; touch drag works on a phone.
 
 ### M3 — Swing minigame
@@ -342,23 +342,24 @@ Handoff rules:
 3. **Touch steering: relative drag** (finger delta applies force like arrow keys).
 4. **Between shots: animated fly-back** (~1.5 s eased drone move, not a cut).
 5. **Chunk shape: severity-based** — mildly fat pops up steep and short; rim-level chunk is a low dribble.
+6. **Good zone = the whole ball** (2026-12-29, post-M1 review): `zones.goodRadiusPct` 30.0 → **36.4** so the good ring exactly matches the ball's silhouette at `radiusMultiple` 2.75. Preserve the relation `goodRadiusPct = 100 / radiusMultiple` if the ring multiple ever changes.
 
 ### Open items (defaults chosen — veto any before/while building)
 
-6. **No early lock-in:** the timer always runs its full course (per the brief's wording). Alternative: allow Space/tap to finish early and sample immediately.
-7. **Label precedence:** bands first (MISS > SHANK > TOP > CHUNK > HOOK > SLICE), then dominant flaw outside the good ring. TOP covers the thin→top spectrum; CHUNK covers the fat→chunk spectrum (no separate "thin"/"fat" labels in v1).
-8. **Boundaries:** bands use strict `>`; rings use `≤` — a point exactly on a threshold always resolves to the milder zone.
-9. **Timer-end sampling:** the crosshair position is sampled on the last fixed substep at/before expiry — deterministic regardless of frame hitches.
-10. **Held key at swing start** applies force immediately (no dead-time).
-11. **"Any key"** means any keydown we receive (arrows included); browser-reserved keys (F5, etc.) can't be intercepted — accepted.
-12. **Multi-touch:** only the first touch steers; extra touches ignored.
-13. **Blur mid-swing:** pause on hide; refocus restarts that swing (timer resets).
-14. **Whiff:** club still swings through, ball stays, label MISS, counters read 0.
-15. **Camping the rim** to force a shank/chunk on purpose is allowed — player's choice, and funny.
-16. **Counters:** distance = carry + roll (whole metres); apex latches at max (whole metres, never decreases).
-17. **Degenerate solver inputs:** clamp min carry 1 m / min apex 0.2 m so dribbles and tops can't produce NaN.
-18. **Difficulty:** fixed drift in v1 (config); ramping is backlog.
-19. **Colour-blind support:** labels are text as well as colour, which covers the basics; a full pass is backlog.
+7. **No early lock-in:** the timer always runs its full course (per the brief's wording). Alternative: allow Space/tap to finish early and sample immediately.
+8. **Label precedence:** bands first (MISS > SHANK > TOP > CHUNK > HOOK > SLICE), then dominant flaw outside the good ring. TOP covers the thin→top spectrum; CHUNK covers the fat→chunk spectrum (no separate "thin"/"fat" labels in v1).
+9. **Boundaries:** bands use strict `>`; rings use `≤` — a point exactly on a threshold always resolves to the milder zone.
+10. **Timer-end sampling:** the crosshair position is sampled on the last fixed substep at/before expiry — deterministic regardless of frame hitches.
+11. **Held key at swing start** applies force immediately (no dead-time).
+12. **"Any key"** means any keydown we receive (arrows included); browser-reserved keys (F5, etc.) can't be intercepted — accepted.
+13. **Multi-touch:** only the first touch steers; extra touches ignored.
+14. **Blur mid-swing:** pause on hide; refocus restarts that swing (timer resets).
+15. **Whiff:** club still swings through, ball stays, label MISS, counters read 0.
+16. **Camping the rim** to force a shank/chunk on purpose is allowed — player's choice, and funny.
+17. **Counters:** distance = carry + roll (whole metres); apex latches at max (whole metres, never decreases).
+18. **Degenerate solver inputs:** clamp min carry 1 m / min apex 0.2 m so dribbles and tops can't produce NaN.
+19. **Difficulty:** fixed drift in v1 (config); ramping is backlog.
+20. **Colour-blind support:** labels are text as well as colour, which covers the basics; a full pass is backlog.
 
 ## 15. References
 
