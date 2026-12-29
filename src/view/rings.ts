@@ -39,6 +39,8 @@ export interface RingsView {
 const QUAD_PADDING = 0.03;
 /** Gaussian falloff: sigma = width / this, so the visible halo is ≈ widthM thick. */
 const HALO_WIDTH_TO_SIGMA = 2.5;
+/** M8 glow band: sigma = glowM / this, so the visible glow is ≈ glowM wide. */
+const GLOW_WIDTH_TO_SIGMA = 2.5;
 /** Allowed drift (percentage points) between zones.goodRadiusPct and 100 / radiusMultiple before warning (36.4 vs 36.36). */
 const GOOD_RADIUS_MATCH_TOLERANCE_PCT = 0.05;
 
@@ -58,6 +60,8 @@ const FRAGMENT_SHADER = /* glsl */ `
   uniform float uEdgeOutlineHalfW;
   uniform vec3 uEdgeOutlineColor;
   uniform float uEdgeOutlineOpacity;
+  uniform float uEdgeGlowSigma;
+  uniform float uEdgeGlowOpacity;
 
   uniform vec3 uHaloColor;
   uniform float uHaloRadius;
@@ -94,8 +98,14 @@ const FRAGMENT_SHADER = /* glsl */ `
       over(pm, alpha, mix(uHaloColor, uFlashColor, uFlashStrength), halo);
     }
 
-    // 2. Outer edge ring: dark outline band first, then the core over it.
+    // 2. Outer edge ring: dark outline band first, then the core over it —
+    //    with a M8 soft Gaussian glow hugging the core outside.
     float edgeDist = abs(r - 1.0);
+    if (uEdgeGlowOpacity > 0.0 && uEdgeGlowSigma > 0.0) {
+      float glowT = edgeDist / uEdgeGlowSigma;
+      float glow = uEdgeGlowOpacity * exp(-0.5 * glowT * glowT);
+      over(pm, alpha, mix(uEdgeColor, uFlashColor, uFlashStrength), glow);
+    }
     over(pm, alpha, uEdgeOutlineColor, band(edgeDist, uEdgeOutlineHalfW, uEdgeOutlineOpacity, aa));
     over(pm, alpha, mix(uEdgeColor, uFlashColor, uFlashStrength), band(edgeDist, uEdgeHalfW, uEdgeOpacity, aa));
 
@@ -130,13 +140,17 @@ export function createRings(): RingsView {
   }
 
   const edge = strokeHalfWidths(ringsCfg.edge, invRadiusM);
+  const glowSigma = (ringsCfg.edge.glowM * invRadiusM) / GLOW_WIDTH_TO_SIGMA;
+  const glowOpacity = THREE.MathUtils.clamp(ringsCfg.edge.glowOpacity, 0, 1);
+  const glowReach = glowOpacity > 0 ? glowSigma * 3 : 0;
   const haloRadius = ringsCfg.goodHalo.radiusPct / 100;
   const haloSigma = ringsCfg.goodHalo.widthM * invRadiusM / HALO_WIDTH_TO_SIGMA;
   const haloOpacity = ringsCfg.goodHalo.enabled ? ringsCfg.goodHalo.opacity : 0;
   const haloReach = haloOpacity > 0 ? haloRadius + haloSigma * 3 : 0;
 
-  // Quad half-extent (ring-radius units): just past the outermost ink (edge ring or halo), so AA never clips.
-  const quadHalf = Math.max(1 + edge.outline, haloReach) + QUAD_PADDING;
+  // Quad half-extent (ring-radius units): just past the outermost ink (edge ring
+  // + its glow, or halo), so AA never clips.
+  const quadHalf = Math.max(1 + edge.outline + glowReach, haloReach) + QUAD_PADDING;
 
   const uniforms = {
     uEdgeColor: { value: new THREE.Color(ringsCfg.edge.color) },
@@ -145,6 +159,8 @@ export function createRings(): RingsView {
     uEdgeOutlineHalfW: { value: edge.outline },
     uEdgeOutlineColor: { value: new THREE.Color(ringsCfg.edge.outlineColor) },
     uEdgeOutlineOpacity: { value: THREE.MathUtils.clamp(ringsCfg.edge.outlineOpacity, 0, 1) },
+    uEdgeGlowSigma: { value: Math.max(glowSigma, 1e-5) },
+    uEdgeGlowOpacity: { value: glowOpacity },
 
     uHaloColor: { value: new THREE.Color(ringsCfg.goodHalo.color) },
     uHaloRadius: { value: haloRadius },

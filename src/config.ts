@@ -106,6 +106,13 @@ export interface RingStrokeConfig {
   outlineColor: string;
   /** Outline opacity, 0–1. */
   outlineOpacity: number;
+  /**
+   * M8: soft glow band hugging the core line (Gaussian falloff, sigma = glowM / 2.5),
+   * metres (0 = no glow). Tinted with the flash colour at impact like the core.
+   */
+  glowM: number;
+  /** M8: peak opacity of the glow band, 0–1. */
+  glowOpacity: number;
 }
 
 /** Target rings around the teed ball (PLAN.md §5, §8; decision #6). */
@@ -219,6 +226,12 @@ export interface ClubSwingConfig {
     backHeightPct: number;
     /** How far the back pad stands proud of the head's back face, metres. */
     backDepthM: number;
+    /**
+     * M8: baked vertex-colour AO in the head's concavities (PLAN §11: baked AO only, no
+     * screen-space pass). 0–1: darkens the sole edge and the back-face seam where the
+     * raised pad sinks into the body. 0 = no baked AO.
+     */
+    aoStrength: number;
     /** Whole-club roll about the view axis in the square (contact) pose, degrees (+ = toe up). */
     tiltDeg: number;
   };
@@ -462,12 +475,87 @@ export interface AnimConfig {
      * fits in the pool, so the near-tee part of the ribbon stays on screen through the shot.
      */
     sampleHz: number;
-    /** Trail ribbon width in CSS pixels (M4). */
+    /** Trail ribbon core width in CSS pixels (M4; the M8 glow skirt adds width outside it). */
     widthPx: number;
     /** Trail colour (CSS hex, sRGB; M4). */
     color: string;
     /** Alpha of the oldest trail point (the tail); the newest point is drawn at alpha 1 (M4). */
     tailOpacity: number;
+    /**
+     * M8: fraction of the half-width over which the core feathers to 0 (soft edge instead of
+     * the M4 hard ribbon edge). 0 = the old hard edge; 0.4 ≈ a 3.6 px core with a soft rim.
+     */
+    edgeSoftness: number;
+    /**
+     * M8: peak opacity of the glow skirt outside the core (scales with each segment's own
+     * brightness, so the newest — hottest — segment blooms hardest).
+     */
+    glowStrength: number;
+  };
+  /**
+   * M8 contact punch: one pooled additive flash quad at the contact point (the ball's
+   * position — it is still teed at contact). Expands and fades over `ms`; 0 ms = off.
+   */
+  impactBurst: {
+    /** Burst lifetime, ms. */
+    ms: number;
+    /** Full-grown burst radius, metres (at the tee framing ~0.06 m ≈ 133 px). */
+    radiusM: number;
+    /** Peak additive brightness, 0–1. */
+    opacity: number;
+    /** Burst colour (CSS hex, sRGB) — white-hot by default. */
+    color: string;
+  };
+  /**
+   * M8 contact squash: a brief scale tween on the ball mesh at the contact instant
+   * (presentation only — the ball's POSITION still follows the simulation exactly).
+   * Flattens the ball along Y by `squash` and stretches it along X/Z by `stretch`,
+   * easing back to round over `ms`.
+   */
+  impactSquash: {
+    /** Squash recovery duration, ms. */
+    ms: number;
+    /** Y compression at t = 0, 0–1 (0 = off). */
+    squash: number;
+    /** X/Z stretch at t = 0, 0–1. */
+    stretch: number;
+  };
+  /**
+   * M8 landing juice (presentation only — no trajectory or roll changes): squash-and-stretch
+   * on touchdown, a blob-shadow impact pulse, a pooled grass/dust puff at the landing point
+   * and occasional dust kicks while rolling.
+   */
+  landJuice: {
+    /** Touchdown squash recovery duration, ms. */
+    squashMs: number;
+    /** Y compression at touchdown, 0–1. */
+    squash: number;
+    /** X/Z stretch at touchdown, 0–1. */
+    stretch: number;
+    /** Blob-shadow pop at touchdown: extra scale above its height-scaled size, 0–1 (0 = off). */
+    shadowPulse: number;
+    /** Blob-shadow pulse recovery duration, ms. */
+    shadowPulseMs: number;
+    /** Dust puffs spawned at touchdown. */
+    puffCount: number;
+    /** Puff particle diameter, metres (rendered point sprites; tuned for the ~10.6 m chase view). */
+    puffSizeM: number;
+    /** Puff lifetime, seconds. */
+    puffSeconds: number;
+    /** Outward puff speed, m/s. */
+    puffSpeedM: number;
+    /** Puff rise speed, m/s. */
+    puffRiseM: number;
+    /** Minimum seconds between roll dust kicks (0 = every frame the speed allows). */
+    rollKickIntervalS: number;
+    /** Roll speed (m/s) above which dust kicks spawn. */
+    rollKickMinSpeedMps: number;
+    /** Puffs per dust kick. */
+    rollKickPuffs: number;
+    /** Puff colour (CSS hex, sRGB) — pale grass-dust. */
+    color: string;
+    /** Peak puff opacity, 0–1. */
+    opacity: number;
   };
 }
 
@@ -548,6 +636,17 @@ export interface SceneConfig {
     stripeColorA: string;
     /** Pastel green B (CSS hex, sRGB) — close to A. */
     stripeColorB: string;
+    /**
+     * M8: baked ambient-occlusion gradient disc under the tee (texture gradient, PLAN §11 —
+     * never a screen-space pass). One soft radial darkening centred on the tee that grounds
+     * the near field. `opacity` 0 = off.
+     */
+    teeAo: {
+      /** AO disc radius, metres. */
+      radiusM: number;
+      /** Peak opacity of the AO disc, 0–1. */
+      opacity: number;
+    };
   };
   /** The ball at real scale (PLAN.md §13). */
   ball: {
@@ -555,12 +654,36 @@ export interface SceneConfig {
     radiusM: number;
     /** Ball base colour (CSS hex, sRGB). */
     color: string;
-    /** How dark the dimples are drawn, 0 (invisible) … 1 (black). */
+    /** How dark the dimples are drawn in the colour map, 0 (invisible) … 1 (black). M8: reduced from 0.16 — the dimples now shade primarily through the baked normal map. */
     dimpleStrength: number;
-    /** Dimples around the equator. */
+    /** Dimples around the equator. M8: 14 → 20 (denser bake for the ~100 px close-up). */
     dimpleColumns: number;
-    /** Dimple rows from pole to pole. */
+    /** Dimple rows from pole to pole. M8: 8 → 11. */
     dimpleRows: number;
+    /**
+     * M8: strength of the baked tangent-space dimple normal map (applied as the material's
+     * `normalScale`), 0 = flat shading (the M1 look). Bakes each dimple as a smooth spherical
+     * depression so the key light models them instead of a flat grey dot.
+     */
+    dimpleNormalStrength: number;
+    /**
+     * M8: stylised rim light — a cartoon edge glow that lifts the ball's silhouette off the
+     * void and the green (in-material addition to the toon output; no post-processing).
+     */
+    rimColor: string;
+    /** Rim light strength, 0–1 (0 = off). */
+    rimStrength: number;
+    /** Rim light falloff power (higher = a tighter edge line). */
+    rimPower: number;
+    /**
+     * M8: stylised gloss — a small sharp specular sheen from the key light (view-space
+     * reflect · view dot, in-material). 0 = off.
+     */
+    glossStrength: number;
+    /** Gloss tightness (specular power). */
+    glossPower: number;
+    /** Gloss colour (CSS hex, sRGB) — the sheen's tint. */
+    glossColor: string;
     /**
      * Minimum on-screen diameter of the ball, CSS pixels (M6, PLAN §10 M4 finding: at the
      * ~10.6 m chase distance the 43 mm ball renders ~3 px — thinner than its 6 px trail).
@@ -716,6 +839,8 @@ export const config: GameConfig = {
       outlineM: 0.0006, // chosen default: ~1.3 px dark halo each side keeps the ring crisp on the pastel green
       outlineColor: '#0b1c11', // chosen default: deep green-black ink
       outlineOpacity: 0.32, // chosen default: subtle, not a hard cartoon stroke
+      glowM: 0.0035, // M8 new key: soft Gaussian glow outside the core, ~7.8 px sigma at 1280×800 (0 = off)
+      glowOpacity: 0.3, // M8 new key: peak glow opacity — a soft halo that keeps the ring from reading as a hard 3 px line
     },
     goodHalo: {
       enabled: true, // chosen default: faint confirmation halo just outside the ball edge (decision #6)
@@ -778,6 +903,7 @@ export const config: GameConfig = {
       backWidthPct: 60, // chosen default: back pad = 60% of head width
       backHeightPct: 56, // chosen default: back pad = 56% of head height
       backDepthM: 0.011, // chosen default: pad stands 11 mm proud of the back face
+      aoStrength: 0.5, // M8 new key: baked vertex-colour AO in the concavities (pad seam + sole); 0 = off
       tiltDeg: 10, // chosen default: toe sits 10° up at contact (classic iron address look, breaks the boxy symmetry)
     },
     hosel: {
@@ -800,7 +926,7 @@ export const config: GameConfig = {
       entryRollDeg: -26, // chosen default: arrives laid back (toe down 26°) and squares up at contact
       entryYawDeg: -18, // chosen default: arrives slightly open, squares at contact
       entryPitchDeg: 10, // chosen default: slight sole-first pitch at entry, squares at contact
-      easing: 'inQuad', // chosen default: t² — accelerating like a real downswing, 2× average speed at contact; 'inCubic' is the snappier alternative
+      easing: 'inCubic', // M8 changed value: 'inQuad' → 'inCubic' — a sharper arrival snap (slower start, full-speed contact); t² was the M5 default
     },
     follow: {
       ms: 160, // chosen default: decelerating carry-through after contact (~10 frames at 60 fps)
@@ -881,6 +1007,40 @@ export const config: GameConfig = {
       widthPx: 6, // M4 chosen default: chunky cartoon ribbon, 6 CSS px wide (WebGL lines alone are stuck at 1 px)
       color: '#ffffff', // M4 chosen default: clean white, same family as the ball
       tailOpacity: 0.5, // M4 chosen default: static gradient along the ribbon — oldest point (the in-frame near-tee part at the static M4 camera) at 50% alpha, newest 100%
+      edgeSoftness: 0.4, // M8 new key: core feathers to 0 over the outer 40% of the half-width (0 = the M4 hard edge)
+      glowStrength: 0.35, // M8 new key: glow-skirt opacity outside the core, scaling with each segment's brightness so the newest segment reads hottest
+    },
+    // M8 contact punch (new keys): one pooled additive burst quad at the contact point + a brief
+    // ball squash. Presentation only — the ball's position still follows the simulation exactly.
+    impactBurst: {
+      ms: 150, // M8 chosen default: ~9 frames at 60 fps, fading inside the 450 ms drone-chase hold
+      radiusM: 0.06, // M8 chosen default: ~2.8 ball radii ≈ 133 px full-grown at 1280×800
+      opacity: 0.85, // M8 chosen default: hot but not a full whiteout of the club + rings
+      color: '#ffffff', // M8 chosen default: white-hot
+    },
+    impactSquash: {
+      ms: 110, // M8 chosen default: ~7 frames — a snap, not a wobble
+      squash: 0.26, // M8 chosen default: Y compression at t = 0 (recovers eased to round)
+      stretch: 0.12, // M8 chosen default: X/Z stretch at t = 0
+    },
+    // M8 landing juice (new keys): touchdown squash + blob-shadow pulse + pooled dust puffs at the
+    // landing point and occasional kicks while rolling. Presentation only — the sim is untouched.
+    landJuice: {
+      squashMs: 130, // M8 chosen default: a touch slower than the contact squash (a settle, not a snap)
+      squash: 0.22, // M8 chosen default: Y compression at touchdown
+      stretch: 0.12, // M8 chosen default: X/Z stretch at touchdown
+      shadowPulse: 0.5, // M8 chosen default: blob pops to 1.5× its height-scaled size, then settles
+      shadowPulseMs: 160, // M8 chosen default: pulse recovery, ~10 frames
+      puffCount: 14, // M8 chosen default: a full soft ring of dust on touchdown
+      puffSizeM: 0.09, // M8 chosen default: ~11 px per particle at the ~10.6 m chase distance (cartoon-oversized vs a 43 mm ball)
+      puffSeconds: 0.55, // M8 chosen default: puff lingers ~33 frames
+      puffSpeedM: 0.5, // M8 chosen default: outward drift, m/s
+      puffRiseM: 0.35, // M8 chosen default: upward drift, m/s
+      rollKickIntervalS: 0.16, // M8 chosen default: at most ~6 kicks/s while rolling
+      rollKickMinSpeedMps: 4, // M8 chosen default: kicks stop as the ball slows (last metres are clean)
+      rollKickPuffs: 2, // M8 chosen default: a small kick, not a new ring
+      color: '#e9f2d8', // M8 chosen default: pale grass-dust, close to the turf family
+      opacity: 0.7, // M8 chosen default: soft but readable at chase distance
     },
   },
 
@@ -934,8 +1094,8 @@ export const config: GameConfig = {
 
   scene: {
     fog: {
-      nearM: 0.65, // chosen default: field starts dissolving just behind the ball's base (tee framing; arc debug view keeps this for the whole shot)
-      farM: 2.9, // chosen default: fully black in the upper field, well before the horizon (tee framing)
+      nearM: 0.5, // M8 changed value: 0.65 → 0.5 — the near-field dissolve starts earlier so it reads as a gradient, not a step (arc debug view keeps this for the whole shot)
+      farM: 3.4, // M8 changed value: 2.9 → 3.4 — a longer falloff softens the tee framing's dissolve into the void
       // M6 flight fog (new keys; PLAN §10 M6 fog note — the tee fog renders the whole world black once the
       // drone camera leaves the tee). Tuned by screenshot at the chase view (+3.5 m up, 10 m behind the ball,
       // 55° lens): the field reads clearly around the ball and dissolves to black toward the horizon.
@@ -943,13 +1103,13 @@ export const config: GameConfig = {
       flightFarM: 190, // M6 chosen default (starting guess 250): fully black at ~190 m — horizon dissolves well inside camera.farM (300)
     },
     light: {
-      toonSteps: 3, // chosen default: dark / mid / lit bands
-      toonShadeFloor: 0.35, // chosen default: darkest band sits at 35% of full key light
+      toonSteps: 4, // M8 changed value: 3 → 4 — an extra band so the normal-mapped dimples read as curved surfaces at the ~100 px close-up
+      toonShadeFloor: 0.42, // M8 changed value: 0.35 → 0.42 — a brighter floor lifts the dark band so the ball's shadow side keeps detail on screen
       hemiSkyColor: '#e6f4ff', // chosen default: pale cool sky fill
       hemiGroundColor: '#74b884', // chosen default: soft green bounce from the turf
-      hemiIntensity: 0.9, // chosen default: ≈0.29 of the π-divided lighting budget
+      hemiIntensity: 0.78, // M8 changed value: 0.9 → 0.78 — less flat fill, more directional read now that the ball carries rim + gloss
       sunColor: '#fffdf6', // chosen default: warm white key light
-      sunIntensity: 2.6, // chosen default: with hemi 0.9 this lands fully lit surfaces at ≈1.0
+      sunIntensity: 2.6, // chosen default: with hemi 0.78 this keeps fully lit surfaces at ≈ 1.0
       sunPosition: [1.4, 2.2, 1.5], // chosen default: upper right, slightly in front of the ball
     },
     ground: {
@@ -958,13 +1118,24 @@ export const config: GameConfig = {
       stripeAngleDeg: 0, // chosen default: stripes run straight downrange
       stripeColorA: '#a3e4a1', // chosen default: pastel green A
       stripeColorB: '#96d995', // chosen default: pastel green B (close to A)
+      teeAo: {
+        radiusM: 0.9, // M8 new key: AO disc radius (~42 ball diameters — grounds the tee area without reading as a dirt patch)
+        opacity: 0.16, // M8 new key: peak baked-AO opacity at the tee; 0 = off
+      },
     },
     ball: {
       radiusM: 0.0215, // PLAN default (§13): 43 mm diameter, real scale
       color: '#f8f8f2', // chosen default: warm white so the lit band doesn't clip
-      dimpleStrength: 0.16, // chosen default: cartoon-subtle grey dimples
-      dimpleColumns: 14, // chosen default: dimples around the equator
-      dimpleRows: 8, // chosen default: dimple rows pole to pole
+      dimpleStrength: 0.1, // M8 changed value: 0.16 → 0.1 — the flat grey ink recedes; dimples now shade mainly through the baked normal map
+      dimpleColumns: 20, // M8 changed value: 14 → 20 — denser dimple bake for the ~100 px close-up
+      dimpleRows: 11, // M8 changed value: 8 → 11
+      dimpleNormalStrength: 1.0, // M8 new key: baked tangent-space dimple normal-map strength (material normalScale); 0 = the M1 flat look
+      rimColor: '#dfeaff', // M8 new key: stylised rim-light colour (cool pale blue — a cartoon edge glow against the void and the green)
+      rimStrength: 0.55, // M8 new key: rim-light strength, 0–1 (0 = off)
+      rimPower: 2.6, // M8 new key: rim falloff power — higher = a tighter edge line
+      glossStrength: 0.5, // M8 new key: stylised gloss sheen strength, 0–1 (0 = off)
+      glossPower: 24, // M8 new key: gloss tightness (specular power)
+      glossColor: '#ffffff', // M8 new key: gloss tint
       minApparentPx: 9, // M6: minimum ball diameter on screen, CSS px — ≥ 1.5× the 6 px trail width, so the ball never reads thinner than its own trail at the ~10.6 m chase distance
     },
     tee: {

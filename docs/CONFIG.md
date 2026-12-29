@@ -6,6 +6,7 @@ Every tunable in Golf Hackers lives in one typed file, [`src/config.ts`](../src/
 - **Changing a value:** name the key and old → new value in the commit message. Units are metres, seconds, degrees, Hz or "ring-radius units" (1 = the target-ring radius = `rings.radiusMultiple × scene.ball.radiusM`, 0.059125 m with the defaults) unless stated otherwise.
 - **Colours** are CSS hex strings (sRGB). **Pairs** in the outcome tables are `[at region entry, at the region's worst point]`.
 - **Invariants worth keeping:** `zones.goodRadiusPct = 100 / rings.radiusMultiple` (good zone = the ball's silhouette); `scene.fog.flightFarM ≤ camera.farM`; `render.fallbackPixelRatio ≤ render.pixelRatioCap`; `swing.driftLayers.weights` summing to 1.
+- **M8 (art lift) keys are marked "M8"** — new visual knobs (ball rim/gloss/normal map, ring glow, trail glow, contact burst/squash, landing juice, baked AO) plus re-tuned lighting/fog/dimple values. The plan's constraints hold: no post-processing pipeline, AO is baked texture/vertex gradients only, and every effect is in-material or CSS. See the commit message for the full old → new list.
 - Presentation-only constants that are *not* in `config.ts` (CSS animation timings, layout sizes) are listed at the end.
 
 World axes: **+X = right, +Y = up, −Z = downrange** (camera sits behind the ball at +Z).
@@ -54,6 +55,8 @@ World-space, billboarded quads around the teed ball. Sizes are metres so they sc
 | `edge.outlineM` | m | `0.0006` | Dark ink outline added on each side of the core (0 = none). |
 | `edge.outlineColor` | CSS hex | `'#0b1c11'` | Outline colour (deep green-black). |
 | `edge.outlineOpacity` | 0–1 | `0.32` | Outline opacity. |
+| `edge.glowM` | m | `0.0035` | **M8:** soft Gaussian glow band hugging the core's outside (sigma = glowM / 2.5, ≈ 7.8 px at 1280×800; 0 = off). Tinted with the flash colour at impact like the core. |
+| `edge.glowOpacity` | 0–1 | `0.3` | **M8:** peak glow opacity — keeps the ring from reading as a hard 3 px line. |
 | `goodHalo.enabled` | boolean | `true` | Draw the faint confirmation halo just beyond the ball silhouette (the ball edge is the real good-zone marker). |
 | `goodHalo.radiusPct` | % ring radius | `38.6` | Halo centre radius (≈ 2 pp beyond `zones.goodRadiusPct`). |
 | `goodHalo.widthM` | m | `0.0018` | Visible halo thickness (Gaussian falloff, sigma = widthM / 2.5). |
@@ -115,6 +118,7 @@ The chunky toon club head (octagonal beveled slab), hosel and fading shaft stub,
 | `backWidthPct` | % of `widthM` | `60` | Back pad width. |
 | `backHeightPct` | % of `heightM` | `56` | Back pad height. |
 | `backDepthM` | m | `0.011` | How far the back pad stands proud of the head's back face. |
+| `aoStrength` | 0–1 | `0.5` | **M8:** baked vertex-colour ambient darkening in the head's concavities (sole edge + the back-face seam where the pad sinks in; PLAN §11 — baked AO only, never a screen-space pass). 0 = off. |
 | `tiltDeg` | degrees | `10` | Whole-club roll about the view axis in the square contact pose (+ = toe up). |
 
 ### `club.hosel`
@@ -146,7 +150,7 @@ The chunky toon club head (octagonal beveled slab), hosel and fading shaft stub,
 | `entryRollDeg` | degrees | `-26` | Entry roll offset (laid back, toe down) — decays to 0 at contact. |
 | `entryYawDeg` | degrees | `-18` | Entry yaw offset (slightly open) — squares at contact. |
 | `entryPitchDeg` | degrees | `10` | Entry pitch offset (slight sole-first) — squares at contact. |
-| `easing` | `'inQuad' \| 'inCubic'` | `'inQuad'` | Sweep-in easing (t²): accelerating like a real downswing, full speed at contact. `inCubic` = snappier. |
+| `easing` | `'inQuad' \| 'inCubic'` | `'inCubic'` | Sweep-in easing: accelerating like a real downswing, full speed at contact. **M8 changed value: `'inQuad'` → `'inCubic'`** — a sharper arrival snap (slower start, same contact instant). |
 
 ### `club.follow` (after contact, over `club.follow.ms`, decelerating)
 
@@ -226,7 +230,7 @@ Fixed tee position, one eased re-aim at FLIGHT enter to frame the whole closed-f
 
 | Key | Units | Default | What it does |
 |---|---|---|---|
-| `strength` | 0–1 | `0.35` | Edge darkness of the static CSS radial-gradient vignette overlay (`--vignette-strength`). |
+| `strength` | 0–1 | `0.35` | Edge darkness of the static CSS radial-gradient vignette overlay (`--vignette-strength`). Unchanged in M8; the M8 refinement is gradient-shape only (a second stop smoothing the inner falloff, in `styles/vignette.css`). A deep-blue vignette tint waits for The Hole's sky (PLAN §10). |
 
 ## 9. Scene look — `scene`
 
@@ -234,8 +238,8 @@ Fixed tee position, one eased re-aim at FLIGHT enter to frame the whole closed-f
 
 | Key | Units | Default | What it does |
 |---|---|---|---|
-| `nearM` | m | `0.65` | Tee fog: distance where the field starts dissolving (tuned to the ~0.6 m tee framing; also the arc debug view's fog for the whole shot). |
-| `farM` | m | `2.9` | Tee fog: distance where the field is fully black. |
+| `nearM` | m | `0.5` | Tee fog: distance where the field starts dissolving (tuned to the ~0.6 m tee framing; also the arc debug view's fog for the whole shot). **M8 changed value: `0.65` → `0.5`** — the dissolve starts earlier so the near field reads as a gradient, not a step. |
+| `farM` | m | `3.4` | Tee fog: distance where the field is fully black. **M8 changed value: `2.9` → `3.4`** — a longer, gentler falloff into the void. |
 | `flightNearM` | m | `30` | Flight fog: fog-near while the drone chases (keep well inside `camera.farM`). |
 | `flightFarM` | m | `190` | Flight fog: fog-far while the drone chases — the horizon dissolves to black here (≤ `camera.farM`). |
 
@@ -243,13 +247,13 @@ Fixed tee position, one eased re-aim at FLIGHT enter to frame the whole closed-f
 
 | Key | Units | Default | What it does |
 |---|---|---|---|
-| `toonSteps` | bands | `3` | Number of hard bands in the toon gradient map (dark / mid / lit). |
-| `toonShadeFloor` | 0–1 | `0.35` | Brightness of the darkest band (35% of full key light). |
+| `toonSteps` | bands | `4` | Number of hard bands in the toon gradient map. **M8 changed value: `3` → `4`** — an extra band so the normal-mapped dimples read as curved surfaces at the ~100 px close-up. |
+| `toonShadeFloor` | 0–1 | `0.42` | Brightness of the darkest band. **M8 changed value: `0.35` → `0.42`** — lifts the shadow side so the ball keeps detail on screen. |
 | `hemiSkyColor` | CSS hex | `'#e6f4ff'` | Hemisphere fill from above (pale cool sky). |
 | `hemiGroundColor` | CSS hex | `'#74b884'` | Hemisphere bounce from below (soft green turf). |
-| `hemiIntensity` | intensity | `0.9` | Hemisphere fill intensity. |
+| `hemiIntensity` | intensity | `0.78` | Hemisphere fill intensity. **M8 changed value: `0.9` → `0.78`** — less flat fill, more directional read now that the ball carries rim light + gloss. |
 | `sunColor` | CSS hex | `'#fffdf6'` | Key light colour (warm white). |
-| `sunIntensity` | intensity | `2.6` | Key light intensity (with hemi 0.9, fully lit surfaces land at ≈ 1.0). |
+| `sunIntensity` | intensity | `2.6` | Key light intensity (with hemi 0.78, fully lit surfaces land at ≈ 1.0). |
 | `sunPosition` | m `[x, y, z]` | `[1.4, 2.2, 1.5]` | Key light position relative to the ball (only the direction matters): upper right, slightly in front. |
 
 ### Ground — `scene.ground` (pastel green plane with mowing stripes)
@@ -261,6 +265,8 @@ Fixed tee position, one eased re-aim at FLIGHT enter to frame the whole closed-f
 | `stripeAngleDeg` | degrees | `0` | Stripe direction (0 = stripes run downrange along −Z). |
 | `stripeColorA` | CSS hex | `'#a3e4a1'` | Pastel green A. |
 | `stripeColorB` | CSS hex | `'#96d995'` | Pastel green B (close to A). |
+| `teeAo.radiusM` | m | `0.9` | **M8:** radius of the baked ambient-occlusion gradient disc under the tee (a soft radial darkening that grounds the near field — texture gradient, PLAN §11; never a screen-space pass). |
+| `teeAo.opacity` | 0–1 | `0.16` | **M8:** peak AO disc opacity (0 = off). The landing spots out in the field keep the ball's blob shadow instead. |
 
 ### Ball — `scene.ball` (real scale: 43 mm)
 
@@ -268,9 +274,16 @@ Fixed tee position, one eased re-aim at FLIGHT enter to frame the whole closed-f
 |---|---|---|---|
 | `radiusM` | m | `0.0215` | Ball radius (43 mm diameter). Also the unit behind `rings.radiusMultiple` and the marker/club ring-radius conversions. |
 | `color` | CSS hex | `'#f8f8f2'` | Ball base colour (warm white so the lit band doesn't clip). |
-| `dimpleStrength` | 0–1 | `0.16` | How dark the dimples are drawn. |
-| `dimpleColumns` | count | `14` | Dimples around the equator. |
-| `dimpleRows` | count | `8` | Dimple rows pole to pole. |
+| `dimpleStrength` | 0–1 | `0.1` | How dark the dimples are drawn in the colour map. **M8 changed value: `0.16` → `0.1`** — the flat grey ink recedes; dimples shade primarily through the baked normal map now. |
+| `dimpleColumns` | count | `20` | Dimples around the equator. **M8 changed value: `14` → `20`** — denser bake for the ~100 px close-up. |
+| `dimpleRows` | count | `11` | Dimple rows pole to pole. **M8 changed value: `8` → `11`.** |
+| `dimpleNormalStrength` | × | `1.0` | **M8:** strength of the baked tangent-space dimple normal map (applied as the material's `normalScale`). Each dimple is baked as a smooth spherical depression so the key light models it instead of a flat grey dot. 0 = the M1 flat look. |
+| `rimColor` | CSS hex | `'#dfeaff'` | **M8:** stylised rim-light colour (cool pale blue cartoon edge glow lifting the silhouette off the void and the green). In-material addition to the toon output — no post-processing. |
+| `rimStrength` | 0–1 | `0.55` | **M8:** rim-light strength (0 = off). |
+| `rimPower` | × | `2.6` | **M8:** rim falloff power (higher = a tighter edge line). |
+| `glossStrength` | 0–1 | `0.5` | **M8:** stylised gloss sheen strength from the key light (0 = off). |
+| `glossPower` | × | `24` | **M8:** gloss tightness (specular power). |
+| `glossColor` | CSS hex | `'#ffffff'` | **M8:** gloss tint. |
 | `minApparentPx` | CSS px | `9` | Minimum on-screen ball diameter: the ball mesh + blob shadow scale up (`×2.9` at the chase distance) so the ball never reads thinner than its 6 px trail. 1 at the tee; 0 disables. |
 
 ### Tee — `scene.tee`
@@ -364,16 +377,40 @@ On landing the ball rolls with its horizontal landing speed and decelerates at `
 | Key | Units | Default | What it does |
 |---|---|---|---|
 | `clubSwingMs` | ms | `220` | Club sweep-in duration at expiry → contact. The IMPACT state lasts exactly this long; the ball launches at contact. |
-| `impactFlashMs` | ms | `120` | Ring flash duration: rings flash `ui.labelColors[label]` at strength 1 at contact, decaying linearly to 0, then the aim rig hides. |
+| `impactFlashMs` | ms | `120` | Ring flash duration: rings flash `ui.labelColors[label]` at strength 1 at contact, decaying linearly to 0, then the aim rig hides. M8: the contact burst (`anim.impactBurst`) and ball squash (`anim.impactSquash`) fire at the same instant. |
 | `labelPopMs` | ms | `250` | Shot-label pop-in spring duration at contact (`--label-pop-ms`). |
 | `counterLerp` | 1/s | `8` | Counter smoothing rate (damped lerp toward the live distance and latched apex). |
 | `resultHoldSeconds` | s | `2.2` | RESULT hold before moving on. Any fresh keydown / primary pointerdown **skips** the rest of the hold: flying shots still play FLY-BACK, a MISS goes straight to READY. |
 | `trail.points` | count | `96` | Pooled trail points (the last N ball positions). |
 | `trail.fadeSeconds` | s | `1.2` | Post-stop fade-out time of the whole trail (starts when the ball stops → RESULT). |
 | `trail.sampleHz` | Hz | `15` | Trail sample rate on the fixed simulation clock (8 substeps @ 120 Hz; 96 points ≈ 6.4 s = one whole flight + roll). |
-| `trail.widthPx` | CSS px | `6` | Trail ribbon width. |
+| `trail.widthPx` | CSS px | `6` | Trail ribbon CORE width (the M8 glow skirt adds width outside it). |
 | `trail.color` | CSS hex | `'#ffffff'` | Trail colour. |
 | `trail.tailOpacity` | 0–1 | `0.5` | Alpha of the oldest trail point (the newest is drawn at alpha 1). |
+| `trail.edgeSoftness` | 0–1 | `0.4` | **M8:** fraction of the core's half-width over which the ribbon feathers to 0 — a soft edge instead of the M4 hard 6 px band (0 = the old hard edge). |
+| `trail.glowStrength` | 0–1 | `0.35` | **M8:** peak opacity of the glow skirt outside the core. It scales with each segment's own brightness, so the newest (hottest) segment blooms hardest and the tail stays dim. |
+| `impactBurst.ms` | ms | `150` | **M8:** contact flash burst — one pooled additive quad at the contact point (the teed ball), expanding ~35% → 100% radius while fading. 0 ms = off. |
+| `impactBurst.radiusM` | m | `0.06` | **M8:** full-grown burst radius (≈ 2.8 ball radii ≈ 133 px at 1280×800). |
+| `impactBurst.opacity` | 0–1 | `0.85` | **M8:** peak additive brightness of the burst. |
+| `impactBurst.color` | CSS hex | `'#ffffff'` | **M8:** burst colour (white-hot). |
+| `impactSquash.ms` | ms | `110` | **M8:** contact squash recovery — a brief scale tween on the ball mesh at contact (its position still follows the simulation exactly). |
+| `impactSquash.squash` | 0–1 | `0.26` | **M8:** Y compression of the ball at t = 0 (recovers eased to round). |
+| `impactSquash.stretch` | 0–1 | `0.12` | **M8:** X/Z stretch of the ball at t = 0. |
+| `landJuice.squashMs` | ms | `130` | **M8:** touchdown squash recovery (a settle, not a snap). Presentation only — the simulation is untouched. |
+| `landJuice.squash` | 0–1 | `0.22` | **M8:** Y compression at touchdown. |
+| `landJuice.stretch` | 0–1 | `0.12` | **M8:** X/Z stretch at touchdown. |
+| `landJuice.shadowPulse` | 0–1 | `0.5` | **M8:** blob-shadow impact pulse — extra scale above its height-scaled size at touchdown (0 = off). |
+| `landJuice.shadowPulseMs` | ms | `160` | **M8:** blob-shadow pulse recovery duration. |
+| `landJuice.puffCount` | count | `14` | **M8:** pooled dust puffs spawned at the touchdown point. |
+| `landJuice.puffSizeM` | m | `0.09` | **M8:** puff particle diameter (world metres — ≈ 11 px per particle at the ~10.6 m chase distance; cartoon-oversized vs a 43 mm ball). |
+| `landJuice.puffSeconds` | s | `0.55` | **M8:** puff lifetime (each particle jitters ±60% around it). |
+| `landJuice.puffSpeedM` | m/s | `0.5` | **M8:** outward drift speed of the puff ring. |
+| `landJuice.puffRiseM` | m/s | `0.35` | **M8:** upward drift speed of the puff ring. |
+| `landJuice.rollKickIntervalS` | s | `0.16` | **M8:** minimum seconds between dust kicks while rolling (0 = every frame the speed allows). |
+| `landJuice.rollKickMinSpeedMps` | m/s | `4` | **M8:** roll speed above which dust kicks spawn (the last metres stay clean). |
+| `landJuice.rollKickPuffs` | count | `2` | **M8:** puffs per roll dust kick (extrapolated to the ball's end-of-frame pose). |
+| `landJuice.color` | CSS hex | `'#e9f2d8'` | **M8:** puff colour (pale grass-dust, close to the turf family). |
+| `landJuice.opacity` | 0–1 | `0.7` | **M8:** peak puff opacity. |
 
 ## 14. Render loop, pixel ratio & perf fallback — `render`
 

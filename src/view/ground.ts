@@ -14,6 +14,10 @@ const TEXTURE_WIDTH_PX = 64;
 const TEXTURE_HEIGHT_PX = 4;
 /** Anisotropy request for crisp stripes at grazing angles (three clamps it to the GPU max). */
 const TEXTURE_ANISOTROPY = 4;
+/** M8 AO disc: texture size, px. */
+const AO_CANVAS_PX = 128;
+/** Lifts the AO disc a hair off the ground (below the blob shadow's 0.001 m). */
+const AO_Y_M = 0.0005;
 
 function createStripeTexture(): THREE.CanvasTexture {
   const { stripeColorA, stripeColorB, stripeWidthM, stripeAngleDeg, sizeM } = config.scene.ground;
@@ -50,8 +54,8 @@ function createStripeTexture(): THREE.CanvasTexture {
 }
 
 /** Builds the ground plane mesh (world-space, y = 0, centred on the tee). */
-export function createGround(gradientMap: THREE.Texture): THREE.Mesh {
-  const { sizeM } = config.scene.ground;
+export function createGround(gradientMap: THREE.Texture): { ground: THREE.Mesh; ao: THREE.Mesh } {
+  const { sizeM, teeAo } = config.scene.ground;
 
   const geometry = new THREE.PlaneGeometry(sizeM, sizeM);
   // UV u runs along +X, v along −Z once the plane lies flat — stripes run downrange at angle 0.
@@ -66,5 +70,42 @@ export function createGround(gradientMap: THREE.Texture): THREE.Mesh {
   ground.name = 'ground';
   ground.matrixAutoUpdate = false;
   ground.updateMatrix();
-  return ground;
+
+  // --- M8: baked ambient-occlusion gradient disc under the tee ---------------
+  // PLAN §11: AO is a baked texture/vertex gradient, never a screen-space pass.
+  // One soft radial darkening centred on the tee grounds the near field (the
+  // landing spots out in the field are covered by the ball's blob shadow).
+  const aoSize = Math.max(0.01, teeAo.radiusM) * 2;
+  const aoGeometry = new THREE.PlaneGeometry(aoSize, aoSize);
+  aoGeometry.rotateX(-Math.PI / 2);
+  const aoCanvas = document.createElement('canvas');
+  aoCanvas.width = AO_CANVAS_PX;
+  aoCanvas.height = AO_CANVAS_PX;
+  const aoCtx = aoCanvas.getContext('2d');
+  if (aoCtx === null) {
+    throw new Error('[golf-hackers] 2D canvas context unavailable for the ground AO texture');
+  }
+  const half = AO_CANVAS_PX / 2;
+  const aoGradient = aoCtx.createRadialGradient(half, half, 0, half, half, half);
+  aoGradient.addColorStop(0, 'rgba(4, 16, 8, 1)');
+  aoGradient.addColorStop(0.55, 'rgba(4, 16, 8, 0.55)');
+  aoGradient.addColorStop(1, 'rgba(4, 16, 8, 0)');
+  aoCtx.fillStyle = aoGradient;
+  aoCtx.fillRect(0, 0, AO_CANVAS_PX, AO_CANVAS_PX);
+  const aoTexture = new THREE.CanvasTexture(aoCanvas);
+  aoTexture.name = 'ground-tee-ao';
+  const aoMaterial = new THREE.MeshBasicMaterial({
+    map: aoTexture,
+    transparent: true,
+    opacity: THREE.MathUtils.clamp(teeAo.opacity, 0, 1),
+    depthWrite: false,
+  });
+  const ao = new THREE.Mesh(aoGeometry, aoMaterial);
+  ao.name = 'ground-tee-ao';
+  ao.position.set(0, AO_Y_M, 0); // a hair above the field, below the blob shadow (renderOrder 2)
+  ao.renderOrder = 1;
+  ao.matrixAutoUpdate = false;
+  ao.updateMatrix();
+
+  return { ground, ao };
 }

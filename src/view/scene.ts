@@ -2,7 +2,9 @@ import * as THREE from 'three';
 import { config } from '../config';
 import type { TrailBuffer } from '../systems/trail';
 import { createBall, type BallView } from './ball';
+import { createBurstView } from './burst';
 import { createClubView } from './club';
+import { createDustView } from './dust';
 import { createGround } from './ground';
 import { createMarkerView, type MarkerView } from './marker';
 import { createRings, type RingsView } from './rings';
@@ -161,9 +163,18 @@ export function createStage(trailBuffer: TrailBuffer): Stage {
   addLights(scene);
 
   const gradientMap = createToonGradientMap(config.scene.light.toonSteps, config.scene.light.toonShadeFloor);
-  scene.add(createGround(gradientMap));
+  const { ground, ao } = createGround(gradientMap);
+  scene.add(ground, ao);
 
-  const ball = createBall(gradientMap);
+  // M8 landing juice hooks: the ball view detects touchdown from the simulated
+  // pose; the stage spawns the pooled dust puff at the exact landing point.
+  const dust = createDustView();
+  scene.add(dust.points);
+  const ball = createBall(gradientMap, {
+    onLand: (x, z): void => {
+      dust.spawn(x, z, config.anim.landJuice.puffCount, 1);
+    },
+  });
   scene.add(ball.root);
 
   // Trail ribbon (M4): reads the pooled ball positions pushed by FLIGHT / ROLL.
@@ -185,6 +196,12 @@ export function createStage(trailBuffer: TrailBuffer): Stage {
   const club = createClubView(gradientMap);
   scene.add(club.root);
 
+  // M8 contact punch: one pooled additive burst quad at the contact point (the
+  // teed ball's position), billboarded to the camera each frame while playing.
+  const burst = createBurstView();
+  burst.mesh.position.set(0, ball.teeCentreY, 0);
+  scene.add(burst.mesh);
+
   // Ring impact flash (M5): strength 1 at contact, linear decay over anim.impactFlashMs, then the aim rig hides.
   const flashSeconds = Math.max(0, config.anim.impactFlashMs) / 1000;
   const flashColor = new THREE.Color(0xffffff);
@@ -195,6 +212,16 @@ export function createStage(trailBuffer: TrailBuffer): Stage {
   const fadeSeconds = Math.max(0, config.anim.trail.fadeSeconds);
   let trailFade = 1;
   let trailFading = false;
+  /** CSS viewport height, px (M8: the dust sprites' world→pixel size conversion). */
+  let viewportHeightPx = 1;
+
+  // M8 rolling dust kicks: throttled in stage.spinBall (the ROLL state calls it
+  // every frame with the ground velocity; the kick position is extrapolated to
+  // the ball's end-of-frame pose so the puffs sit under the ball, not behind it).
+  const rollKickIntervalS = Math.max(0, config.anim.landJuice.rollKickIntervalS);
+  const rollKickMinSpeed = Math.max(0, config.anim.landJuice.rollKickMinSpeedMps);
+  const rollKickPuffs = Math.max(0, config.anim.landJuice.rollKickPuffs);
+  let kickCooldown = 0;
 
   return {
     scene,
@@ -208,6 +235,20 @@ export function createStage(trailBuffer: TrailBuffer): Stage {
       // plane is screen-parallel through the ball's centre.
       aimRig.quaternion.copy(camera.quaternion);
       marker.update(dt); // M4.5: breathing pulse of the impact marker
+
+      // M8 juice clocks: ball squash + blob pulse, contact burst, dust pool.
+      ball.update(dt);
+      burst.update(dt);
+      burst.mesh.quaternion.copy(camera.quaternion);
+      dust.update(dt);
+      if (camera instanceof THREE.PerspectiveCamera) {
+        dust.setProjection(
+          camera.fov,
+          viewportHeightPx,
+          Math.min(window.devicePixelRatio || 1, config.render.pixelRatioCap),
+        );
+      }
+      if (kickCooldown > 0) kickCooldown -= dt;
 
       if (trailFading) {
         trailFade = fadeSeconds > 0 ? Math.max(0, trailFade - dt / fadeSeconds) : 0;
@@ -235,13 +276,30 @@ export function createStage(trailBuffer: TrailBuffer): Stage {
 
     spinBall: (dt: number, vx: number, vz: number): void => {
       ball.spin(dt, vx, vz);
+      // M8 rolling dust kicks (presentation only): under a fast rolling ball,
+      // throttled by config, extrapolated to the ball's end-of-frame pose.
+      if (rollKickPuffs > 0 && kickCooldown <= 0 && dt > 0) {
+        const speed = Math.sqrt(vx * vx + vz * vz);
+        if (speed >= rollKickMinSpeed) {
+          kickCooldown = rollKickIntervalS;
+          const speedScale = Math.min(1, speed / (rollKickMinSpeed * 4));
+          dust.spawn(
+            ball.ball.position.x + vx * dt,
+            ball.ball.position.z + vz * dt,
+            rollKickPuffs,
+            0.35 + 0.4 * speedScale,
+          );
+        }
+      }
     },
 
     resetBall: (): void => {
       ball.reset();
+      dust.clear(); // stale puffs never survive a re-tee
     },
 
     setViewport: (widthPx: number, heightPx: number): void => {
+      viewportHeightPx = heightPx;
       trail.setViewport(widthPx, heightPx);
     },
 
@@ -275,6 +333,10 @@ export function createStage(trailBuffer: TrailBuffer): Stage {
 
     flashRings: (color: string): void => {
       flashColor.set(color);
+      // M8 impact punch: the additive contact burst + the ball squash, exactly
+      // at the contact instant (this hook only fires for struck shots).
+      burst.trigger();
+      ball.punchImpact();
       if (flashSeconds <= 0) {
         // Zero-duration flash: nothing to show — clear and hide the rings at once.
         flashActive = false;
@@ -290,6 +352,7 @@ export function createStage(trailBuffer: TrailBuffer): Stage {
 
     resetImpactFx: (): void => {
       club.reset();
+      burst.reset();
       flashActive = false;
       flashRemaining = 0;
       rings.setFlash(flashColor, 0);

@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { config } from '../config';
+import { config, type ClubSwingConfig } from '../config';
 
 /**
  * Club view (M5, PLAN §3 / §8 / §10 / §13) — the strike moment made visible.
@@ -260,6 +260,36 @@ function createOctagonSlab(
   return faceted(geometry);
 }
 
+/**
+ * M8: baked vertex-colour AO in the head's concavities (PLAN §11 — baked vertex
+ * colour only, never a screen-space pass). Darkens the geometry subtly where
+ * surfaces meet: the sole edge and the back cap where the raised pad sinks into
+ * the body, so the pad reads as standing proud and the sole grounds the head.
+ * `club.head.aoStrength` scales it (0 = off). Writes a `color` attribute.
+ */
+function bakeHeadAo(geometry: THREE.BufferGeometry, head: ClubSwingConfig['head']): void {
+  const strength = THREE.MathUtils.clamp(head.aoStrength, 0, 1);
+  const positions = geometry.getAttribute('position');
+  const count = positions.count;
+  const colors = new Float32Array(count * 3);
+  const halfH = head.heightM / 2;
+  const thickness = head.thicknessM;
+  for (let i = 0; i < count; i += 1) {
+    const y = positions.getY(i);
+    const z = positions.getZ(i);
+    // Sole mask: full at the bottom line, fading out over ~35% of the height.
+    const sole = 1 - THREE.MathUtils.smoothstep(y, -halfH - 1e-4, -halfH + head.heightM * 0.35);
+    // Pad-seam mask: full at the back cap, fading out over the back ~30% of the depth.
+    const back = 1 - THREE.MathUtils.smoothstep(z, thickness * 0.7, thickness + 1e-4);
+    const mask = Math.max(sole * 0.8, back * 0.6);
+    const factor = 1 - strength * 0.28 * mask;
+    colors[i * 3] = factor;
+    colors[i * 3 + 1] = factor;
+    colors[i * 3 + 2] = factor;
+  }
+  geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+}
+
 /** Builds the club model and returns its handle. `gradientMap` is the shared toon ramp. */
 export function createClubView(gradientMap: THREE.Texture): ClubView {
   const cfg = config.club;
@@ -284,12 +314,11 @@ export function createClubView(gradientMap: THREE.Texture): ClubView {
   const materials: THREE.MeshToonMaterial[] = [];
 
   // --- Head body: octagonal beveled slab, face plane at z = 0, origin = face centre ---
-  const headMaterial = clubMaterial({ color: head.color });
+  const headMaterial = clubMaterial({ color: head.color, vertexColors: true });
   materials.push(headMaterial);
-  const headBody = new THREE.Mesh(
-    createOctagonSlab(head.widthM, head.heightM, head.thicknessM, head.bevelM, head.heightM * (head.chamferPct / 100)),
-    headMaterial,
-  );
+  const headGeometry = createOctagonSlab(head.widthM, head.heightM, head.thicknessM, head.bevelM, head.heightM * (head.chamferPct / 100));
+  bakeHeadAo(headGeometry, head);
+  const headBody = new THREE.Mesh(headGeometry, headMaterial);
   headBody.name = 'club-head';
   headBody.renderOrder = 7;
   root.add(headBody);

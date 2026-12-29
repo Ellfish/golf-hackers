@@ -49,7 +49,7 @@ Combine them freely, e.g. `/?debug=1&seed=7&zone=perfect&arc=1`.
 
 ## Performance
 
-- Device pixel ratio is capped at `render.pixelRatioCap` (1.5). Budget: 60 fps, average frame < 12 ms, draw calls < 60, triangles < 100k (measured at a 1.5 pixel ratio on an AMD Radeon 780M: 3–10 draw calls, ≈ 3–3.3k triangles, mean JS frame time 0.2–2.1 ms, 60 fps vsync-bound).
+- Device pixel ratio is capped at `render.pixelRatioCap` (1.5). Budget: 60 fps, average frame < 12 ms, draw calls < 60, triangles < 100k (measured at a 1.5 pixel ratio on an AMD Radeon 780M after the M8 art lift: 3–12 draw calls, ≈ 3–3.6k triangles, mean JS frame time 0.3–3.8 ms, 60 fps vsync-bound; the new burst/dust/AO draw calls only exist while their effect plays).
 - **Auto-fallback:** once play has begun, each full `render.fallbackWindowSeconds` (3 s) window of real frame time is averaged. The first window averaging below `render.fallbackMinFps` (50 fps) drops the renderer to `render.fallbackPixelRatio` (1.0) **once for the rest of the session** — it is never restored and never fires twice, even across resizes. A healthy session never triggers it.
 - The hot loop is allocation-free (pooled trail, scratch vectors, DOM text written only on integer changes).
 
@@ -75,7 +75,7 @@ src/
   states/            ready, swing, impact, flight, roll, result, flyback + game-state (FSM plumbing)
   systems/           input, gesture-guard, perf-guard, crosshair, impact-model, ballistics, trail,
                      camera, camera-math, arc-preview, counters, ui, rng, url-params
-  view/              scene, ball, club, ground, marker, rings, trail
+  view/              scene, ball, club, ground, marker, rings, trail, burst, dust
   styles/            base, ui, debug, vignette
 tests/               node --test unit tests (impact model, ballistics, states, camera, flow/skip/guard, perf)
 ```

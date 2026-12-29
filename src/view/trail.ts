@@ -3,17 +3,25 @@ import { config } from '../config';
 import type { TrailBuffer } from '../systems/trail';
 
 /**
- * Trail view (M4, PLAN.md §8) — renders the pooled `TrailBuffer` as one
- * screen-space ribbon (a single triangle-list mesh, one draw call).
+ * Trail view (M4, PLAN.md §8; M8 glow lift) — renders the pooled `TrailBuffer`
+ * as one screen-space ribbon (a single triangle-list mesh, one draw call).
  *
  * WebGL ignores `LineBasicMaterial.linewidth` on Windows/ANGLE (every line is
  * 1 px), which would make the trail a hairline at the tee framing. Instead the
- * ribbon is expanded in the vertex shader: every trail point becomes two
- * vertices (left/right of the path); the shader projects the point and its
- * neighbours to NDC, takes the tangent in pixel space, offsets the vertex
- * perpendicular to it by ±`anim.trail.widthPx` / 2, and adds that offset to the
- * clip position. Width is therefore constant in CSS pixels at any distance,
- * zoom, or viewport aspect, and the M6 moving camera needs no special casing.
+ * ribbon is expanded in the vertex shader: every trail point becomes FOUR
+ * vertices (M8: an inner core pair + an outer glow-skirt pair); the shader
+ * projects the point and its neighbours to NDC, takes the tangent in pixel
+ * space, and offsets each vertex perpendicular to it — the core pair by
+ * ±`anim.trail.widthPx` / 2, the skirt pair by ±`widthPx` (one extra core-half
+ * of soft glow outside the core). Width is therefore constant in CSS pixels at
+ * any distance, zoom, or viewport aspect, and the M6 moving camera needs no
+ * special casing.
+ *
+ * Fragment profile (M8): the core feathers to 0 over the outer
+ * `anim.trail.edgeSoftness` fraction of its half-width (a soft edge instead of
+ * the M4 hard ribbon edge), and the glow skirt outside it is a smooth falloff
+ * whose opacity is `anim.trail.glowStrength` × the segment's own brightness —
+ * so the newest (hottest) segment blooms hardest and the tail stays dim.
  *
  * Vertex colours are an alpha gradient along the ribbon: oldest point
  * `anim.trail.tailOpacity`, newest point 1, all multiplied by `fade` (the
@@ -33,6 +41,14 @@ export interface TrailView {
   sync(): void;
 }
 
+/**
+ * Band encoding in the `aSide` attribute: |aSide| ≤ 1 is the core (−1 / +1 at its
+ * half-width edges); the skirt lives at |aSide| = 2 (one core-half further out).
+ * The fragment shader derives its band position from this.
+ */
+const CORE_SIDE = 1;
+const SKIRT_SIDE = 2;
+
 const VERTEX_SHADER = /* glsl */ `
   uniform vec2 uViewport;
   uniform float uWidthPx;
@@ -43,6 +59,7 @@ const VERTEX_SHADER = /* glsl */ `
   attribute float aAlpha;
 
   varying float vAlpha;
+  varying float vSide;
 
   void main() {
     vec4 clip = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
@@ -60,31 +77,55 @@ const VERTEX_SHADER = /* glsl */ `
     vec2 dir = len > 1e-5 ? tangent / len : vec2(1.0, 0.0);
     vec2 normal = vec2(-dir.y, dir.x);
 
+    // |aSide| 1 = core half-width; 2 = one core-half further out (the glow skirt).
     vec2 offsetPx = normal * (aSide * uWidthPx * 0.5);
     clip.xy += (offsetPx / halfRes) * clip.w;
 
     gl_Position = clip;
     vAlpha = aAlpha;
+    vSide = aSide;
   }
 `;
 
 const FRAGMENT_SHADER = /* glsl */ `
   uniform vec3 uColor;
+  uniform float uEdgeSoftness;
+  uniform float uGlowStrength;
+
   varying float vAlpha;
+  varying float vSide;
 
   void main() {
     if (vAlpha <= 0.002) discard;
-    gl_FragColor = vec4(uColor, vAlpha);
+
+    float t = abs(vSide);
+    float alpha;
+    if (t <= 1.0) {
+      // Core: solid at the centre line, feathering to 0 at the edge over the
+      // outer uEdgeSoftness fraction of the half-width.
+      float soft = clamp(uEdgeSoftness, 0.0, 1.0);
+      alpha = 1.0 - smoothstep(1.0 - soft, 1.0, t);
+    } else {
+      // Glow skirt outside the core: smooth quadratic falloff, scaled by the
+      // segment's own brightness so the newest segment blooms hardest.
+      float skirt = 1.0 - clamp(t - 1.0, 0.0, 1.0);
+      alpha = uGlowStrength * skirt * skirt * vAlpha;
+    }
+    alpha *= vAlpha;
+    if (alpha <= 0.002) discard;
+    gl_FragColor = vec4(uColor, alpha);
     #include <colorspace_fragment>
   }
 `;
 
 export function createTrailView(buffer: TrailBuffer): TrailView {
   const maxPoints = buffer.capacity;
-  const maxVertices = maxPoints * 2;
+  const vertsPerPoint = 4;
+  const maxVertices = maxPoints * vertsPerPoint;
   const trailCfg = config.anim.trail;
 
-  // --- Geometry: 2 vertices per trail point, indexed as one triangle list ----
+  // --- Geometry: 4 vertices per trail point, indexed as one triangle list ----
+  // Per point: [core-left(-1), core-right(+1), skirt-left(-2), skirt-right(+2)].
   const geometry = new THREE.BufferGeometry();
   const position = new Float32Array(maxVertices * 3);
   const prev = new Float32Array(maxVertices * 3);
@@ -93,26 +134,37 @@ export function createTrailView(buffer: TrailBuffer): TrailView {
   const alpha = new Float32Array(maxVertices);
 
   for (let i = 0; i < maxPoints; i += 1) {
-    side[i * 2] = -1;
-    side[i * 2 + 1] = 1;
+    const v = i * vertsPerPoint;
+    side[v] = -CORE_SIDE;
+    side[v + 1] = CORE_SIDE;
+    side[v + 2] = -SKIRT_SIDE;
+    side[v + 3] = SKIRT_SIDE;
   }
 
-  // Two triangles per ribbon segment (point i → point i + 1).
-  const indexCount = Math.max(0, maxPoints - 1) * 6;
+  // Three quads per ribbon segment (point i → point i + 1): the core band plus
+  // a glow skirt on each side of it.
+  const indexCount = Math.max(0, maxPoints - 1) * 18;
   const IndexArray = maxVertices > 65535 ? Uint32Array : Uint16Array;
   const indices = new IndexArray(indexCount);
-  for (let i = 0; i < maxPoints - 1; i += 1) {
-    const left = i * 2;
-    const right = left + 1;
-    const nextLeft = left + 2;
-    const nextRight = left + 3;
-    const base = i * 6;
-    indices[base] = left;
-    indices[base + 1] = right;
-    indices[base + 2] = nextLeft;
-    indices[base + 3] = right;
-    indices[base + 4] = nextRight;
-    indices[base + 5] = nextLeft;
+  {
+    let base = 0;
+    for (let i = 0; i < maxPoints - 1; i += 1) {
+      const a = i * vertsPerPoint;
+      const b = a + vertsPerPoint;
+      // Quad writer: (l0, r0, l1, r1) → two triangles.
+      const quad = (l0: number, r0: number, l1: number, r1: number): void => {
+        indices[base] = l0;
+        indices[base + 1] = r0;
+        indices[base + 2] = l1;
+        indices[base + 3] = r0;
+        indices[base + 4] = r1;
+        indices[base + 5] = l1;
+        base += 6;
+      };
+      quad(a, a + 1, b, b + 1); // core band
+      quad(a + 2, a, b + 2, b); // left skirt (core-left → skirt-left)
+      quad(a + 1, a + 3, b + 1, b + 3); // right skirt (core-right → skirt-right)
+    }
   }
 
   const posAttr = new THREE.BufferAttribute(position, 3).setUsage(THREE.DynamicDrawUsage);
@@ -131,6 +183,8 @@ export function createTrailView(buffer: TrailBuffer): TrailView {
     uViewport: { value: new THREE.Vector2(1, 1) },
     uWidthPx: { value: trailCfg.widthPx },
     uColor: { value: new THREE.Color(trailCfg.color) },
+    uEdgeSoftness: { value: THREE.MathUtils.clamp(trailCfg.edgeSoftness, 0, 1) },
+    uGlowStrength: { value: THREE.MathUtils.clamp(trailCfg.glowStrength, 0, 1) },
   };
 
   const material = new THREE.ShaderMaterial({
@@ -148,7 +202,7 @@ export function createTrailView(buffer: TrailBuffer): TrailView {
   const mesh = new THREE.Mesh(geometry, material);
   mesh.name = 'ball-trail';
   mesh.frustumCulled = false; // vertices are displaced in the shader; never cull
-  mesh.renderOrder = 4; // above the opaque stage (0) + shadow (1), below the aim rig (11+)
+  mesh.renderOrder = 4; // above the opaque stage (0) + AO/shadow (1-2), below the aim rig (11+)
   mesh.visible = false;
 
   let fade = 1;
@@ -191,8 +245,8 @@ export function createTrailView(buffer: TrailBuffer): TrailView {
         const rx = points[next3]!;
         const ry = points[next3 + 1]!;
         const rz = points[next3 + 2]!;
-        for (let s = 0; s < 2; s += 1) {
-          const v = i * 2 + s;
+        for (let s = 0; s < vertsPerPoint; s += 1) {
+          const v = i * vertsPerPoint + s;
           const v3 = v * 3;
           position[v3] = px;
           position[v3 + 1] = py;
@@ -211,7 +265,7 @@ export function createTrailView(buffer: TrailBuffer): TrailView {
       prevAttr.needsUpdate = true;
       nextAttr.needsUpdate = true;
       alphaAttr.needsUpdate = true;
-      geometry.setDrawRange(0, (count - 1) * 6);
+      geometry.setDrawRange(0, (count - 1) * 18);
     },
   };
 }
