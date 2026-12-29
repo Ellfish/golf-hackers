@@ -43,6 +43,8 @@ src/
 
 Flat-shaded, low-poly cartoon: bold simple shapes, no realistic textures, whimsical and clean. A pastel green field with subtle mowing stripes flows into a pure black void via fog — the world floats in darkness, so the required black background does double duty as style *and* performance. White dimpled ball, chunky simplified club head with a shaft stub that fades out halfway up. UI: chunky rounded sans-serif, generous spacing, colour-coded shot labels. Static subtle vignette (CSS overlay). **No** depth-of-field, dynamic exposure, or shadow maps — a soft dark blob under the ball sells height instead.
 
+**Target look — "the Hole" (user art direction, post-M6; not yet built):** the black void eventually gives way to a soft **sky-blue** horizon with distant white clouds, and the field becomes a real tree-lined golf hole in a shallow valley — fairway, fringe and rough, natural contours, realistic wide stripes, a green with the hole and flag. Full spec: §10 "The Hole".
+
 ## 4. Game loop — finite states
 
 ```
@@ -300,9 +302,24 @@ Full loop (RESULT → fly-back → READY, any-key skip — the skip shortens the
 
 1. Club selection — driver / wedge / putter (the config is already a table)
 2. Hazards — water, bunkers, out-of-bounds
-3. A green with hole + flag, and scoring
+3. A green with hole + flag, and scoring — expanded into the full hole art direction below
 4. Sound
 5. Left-handed mirror, difficulty ramp (drift speed per shot), shot history
+
+### The Hole — user art direction (2026-12-29; builds after M7, likely a dedicated milestone sized with Phase 3)
+
+- **A real hole, not a floating field:** hitting down a **tree-lined fairway corridor** — forest on both sides — that opens to a **putting green with the hole and flag in the middle**; trees behind the green as well.
+- **Grass zones, three deep:** **fairway** → **fringe** (visibly higher grass, but not punishing rough) ringing it → **rough** everywhere else. Natural gameplay tie-in for later: per-surface roll friction (the rough should kill rollout).
+- **Fairway shape:** natural contour variation — edges wander, no perfect straight lines or rectangles.
+- **Striping:** much wider, realistic mower stripes relative to the ball — real fairway stripes are metres wide (the current 0.12 m reads toy-scale next to a 43 mm ball).
+- **Terrain:** subtle slopes and undulations overall, sitting in the bottom of a **shallow valley** whose sides slope more steeply toward the distance on both sides.
+- **Sky:** fog dissolves to **sky blue** — a soft sky — instead of black, with **subtle white clouds in the distance**. (The CSS vignette may want a deep-blue tint once the sky lands; keep it subtle.)
+
+**Engineering notes (Phase 1):**
+- **Terrain vs physics:** the flight/roll sim assumes flat ground (landing at y = ball radius, rolling on a plane). Contours need terrain-aware landing + roll — either keep the playable corridor near-flat and let the valley rise outside it (cheap v1), or make landing/roll heightfield-aware from the start. Decide before building.
+- **Green placement:** centre the green near the perfect-shot total (~185 m for the 7-Iron) so a PERFECT strike lands on it; the flag must read from the tee framing and in both camera modes.
+- **Trees must stay cheap:** instanced low-poly, fog-culled — the §12 budget still applies (integrated GPUs).
+- **Routing (§11):** heightfield + terrain-aware landing/roll + green/hole scoring logic are **Phase 2** work; trees, sky, clouds, stripes, fringe/rough and green visuals are **Phase 3**. Likely a dedicated milestone after M8.
 
 ## 11. Execution routing (multi-model workflow)
 
