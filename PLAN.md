@@ -41,9 +41,9 @@ src/
 
 ## 3. Art direction — "Normal Golf Game" vibe
 
-Flat-shaded, low-poly cartoon: bold simple shapes, no realistic textures, whimsical and clean. A pastel green field with subtle mowing stripes flows into a pure black void via fog — the world floats in darkness, so the required black background does double duty as style *and* performance. White dimpled ball, chunky simplified club head with a shaft stub that fades out halfway up. UI: chunky rounded sans-serif, generous spacing, colour-coded shot labels. Static subtle vignette (CSS overlay). **No** depth-of-field, dynamic exposure, or shadow maps — a soft dark blob under the ball sells height instead.
+Flat-shaded, low-poly cartoon: bold simple shapes, no realistic textures, whimsical and clean. Since M9 the field is a real golf hole in a shallow valley — a wandering tree-lined fairway with fringe and rough, fog dissolving into a soft sky-blue with distant clouds (the original black void was superseded by the user's sky direction). White dimpled ball, chunky simplified club head with a shaft stub that fades out halfway up. UI: chunky rounded sans-serif, generous spacing, colour-coded shot labels. Static subtle vignette (CSS overlay, deep-blue tint since M9). **No** depth-of-field, dynamic exposure, or shadow maps — a soft dark blob under the ball sells height instead.
 
-**Target look — "the Hole" (user art direction, post-M6; not yet built):** the black void eventually gives way to a soft **sky-blue** horizon with distant white clouds, and the field becomes a real tree-lined golf hole in a shallow valley — fairway, fringe and rough, natural contours, realistic wide stripes, a green with the hole and flag. Full spec: §10 "The Hole".
+**"The Hole" (user art direction; BUILT as M9, 2026-12-30):** the sky-blue horizon with distant clouds, the tree-lined fairway in its shallow valley, fringe and rough, wandering contours with realistic wide stripes, and the green with cup + flag at the perfect resting point — all landed. Tuning dials: `docs/CONFIG.md` (M9 keys). Full spec history: §10 "The Hole".
 
 ## 4. Game loop — finite states
 
@@ -306,11 +306,11 @@ Full loop (RESULT → fly-back → READY, any-key skip — the skip shortens the
 
 1. Club selection — driver / wedge / putter (the config is already a table)
 2. Hazards — water, bunkers, out-of-bounds
-3. A green with hole + flag, and scoring — expanded into the full hole art direction below
+3. Green/hole scoring (strokes, par, scorecard) — the art direction, the green/hole/flag visuals and hole-out detection are BUILT (M9); the scoring system is what remains
 4. Sound
 5. Left-handed mirror, difficulty ramp (drift speed per shot), shot history
 
-### The Hole — user art direction (2026-12-29; builds after M7, likely a dedicated milestone sized with Phase 3)
+### The Hole — user art direction (2026-12-29; BUILT as M9, 2026-12-30)
 
 - **A real hole, not a floating field:** hitting down a **tree-lined fairway corridor** — forest on both sides — that opens to a **putting green with the hole and flag in the middle**; trees behind the green as well.
 - **Grass zones, three deep:** **fairway** → **fringe** (visibly higher grass, but not punishing rough) ringing it → **rough** everywhere else. Natural gameplay tie-in for later: per-surface roll friction (the rough should kill rollout).
@@ -321,7 +321,7 @@ Full loop (RESULT → fly-back → READY, any-key skip — the skip shortens the
 
 **Engineering notes (Phase 1):**
 - **Terrain vs physics — DECIDED (user, 2026-12-29):** keep the playable corridor near-flat; the flight/roll sim **ignores the ground contours entirely** — landing and roll stay on the flat plane, no heightfield, no overcomplicated roll physics. The valley rises outside the corridor, visuals only.
-- **Green placement:** centre the green near the perfect-shot total (~185 m for the 7-Iron) so a PERFECT strike lands on it; the flag must read from the tee framing and in both camera modes.
+- **Green placement (built, M9):** the green + cup sit at the perfect-shot resting point (184.90 m, lateral 0) so a dead-centre PERFECT holes out. The flag reads in both flight camera modes — the tee framing geometrically never shows the ground past ~7 m (M4 finding), so "reads from the tee" was unachievable by design.
 - **Trees must stay cheap:** instanced low-poly, fog-culled — the §12 budget still applies (integrated GPUs).
 - **Routing (§11):** heightfield + terrain-aware landing/roll + green/hole scoring logic are **Phase 2** work; trees, sky, clouds, stripes, fringe/rough and green visuals are **Phase 3**. Likely a dedicated milestone after M8.
 
