@@ -311,12 +311,12 @@ Full loop (RESULT → fly-back → READY, any-key skip — the skip shortens the
 - **A real hole, not a floating field:** hitting down a **tree-lined fairway corridor** — forest on both sides — that opens to a **putting green with the hole and flag in the middle**; trees behind the green as well.
 - **Grass zones, three deep:** **fairway** → **fringe** (visibly higher grass, but not punishing rough) ringing it → **rough** everywhere else. Natural gameplay tie-in for later: per-surface roll friction (the rough should kill rollout).
 - **Fairway shape:** natural contour variation — edges wander, no perfect straight lines or rectangles.
-- **Striping:** much wider, realistic mower stripes relative to the ball — real fairway stripes are metres wide (the current 0.12 m reads toy-scale next to a 43 mm ball).
+- **Striping:** much wider, realistic mower stripes relative to the ball — real fairway stripes are metres wide. Interim change queued (user, 2026-12-29): `scene.ground.stripeWidthM` **0.12 → 3.0** lands with the post-M7 Phase 1 review commit (the M7 session owns the tree until then); wandering stripe direction and contour-following stripes come with the full hole build.
 - **Terrain:** subtle slopes and undulations overall, sitting in the bottom of a **shallow valley** whose sides slope more steeply toward the distance on both sides.
 - **Sky:** fog dissolves to **sky blue** — a soft sky — instead of black, with **subtle white clouds in the distance**. (The CSS vignette may want a deep-blue tint once the sky lands; keep it subtle.)
 
 **Engineering notes (Phase 1):**
-- **Terrain vs physics:** the flight/roll sim assumes flat ground (landing at y = ball radius, rolling on a plane). Contours need terrain-aware landing + roll — either keep the playable corridor near-flat and let the valley rise outside it (cheap v1), or make landing/roll heightfield-aware from the start. Decide before building.
+- **Terrain vs physics — DECIDED (user, 2026-12-29):** keep the playable corridor near-flat; the flight/roll sim **ignores the ground contours entirely** — landing and roll stay on the flat plane, no heightfield, no overcomplicated roll physics. The valley rises outside the corridor, visuals only.
 - **Green placement:** centre the green near the perfect-shot total (~185 m for the 7-Iron) so a PERFECT strike lands on it; the flag must read from the tee framing and in both camera modes.
 - **Trees must stay cheap:** instanced low-poly, fog-culled — the §12 budget still applies (integrated GPUs).
 - **Routing (§11):** heightfield + terrain-aware landing/roll + green/hole scoring logic are **Phase 2** work; trees, sky, clouds, stripes, fringe/rough and green visuals are **Phase 3**. Likely a dedicated milestone after M8.
