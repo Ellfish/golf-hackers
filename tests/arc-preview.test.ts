@@ -293,59 +293,80 @@ test('target framing matches an independent recomputation of fov + aim (desktop 
       const tStart = skipFirst > 0 && skipFirst < T ? skipFirst : 0;
 
       // 1. Sample times + angular offsets about the camera (independent of arc-preview.ts).
+      const apexT = plan.vy / g;
       const times: number[] = [];
       for (let i = 0; i < uniform; i += 1) times.push(tStart + ((T - tStart) * i) / (uniform - 1));
-      times.push(plan.vy / g); // exact apex
-      const angular = times.map((t) => {
+      times.push(apexT); // exact apex
+      const samples = times.map((t) => {
         const p = closedFormAt(plan, t);
         const dx = p.x - CAM_POS[0];
         const dy = p.y - CAM_POS[1];
         const dz = p.z - CAM_POS[2];
-        return { x: p.x, y: p.y, z: p.z, az: Math.atan2(dx, -dz), el: Math.atan2(dy, Math.hypot(dx, dz)) };
+        return { t, x: p.x, y: p.y, z: p.z, az: Math.atan2(dx, -dz), el: Math.atan2(dy, Math.hypot(dx, dz)) };
       });
-      const azMin = Math.min(...angular.map((a) => a.az));
-      const azMax = Math.max(...angular.map((a) => a.az));
-      const elMin = Math.min(...angular.map((a) => a.el));
-      const elMax = Math.max(...angular.map((a) => a.el));
-      const azC = (azMin + azMax) / 2;
-      const elC = (elMin + elMax) / 2;
 
-      // 2. Exact tangent-plane extents at that centre, using dot products with (R, U, D).
-      const D = [Math.cos(elC) * Math.sin(azC), Math.sin(elC), -Math.cos(elC) * Math.cos(azC)];
-      const R = [Math.cos(azC), 0, Math.sin(azC)];
-      const U = [-Math.sin(elC) * Math.sin(azC), Math.cos(elC), Math.sin(elC) * Math.cos(azC)];
-      let halfV = 0;
-      let halfH = 0;
-      for (const a of angular) {
-        const d = [a.x - CAM_POS[0], a.y - CAM_POS[1], a.z - CAM_POS[2]];
-        const f = d[0]! * D[0]! + d[1]! * D[1]! + d[2]! * D[2]!;
-        const r = d[0]! * R[0]! + d[1]! * R[1]! + d[2]! * R[2]!;
-        const u = d[0]! * U[0]! + d[1]! * U[1]! + d[2]! * U[2]!;
-        assert.ok(f > 0, `${name}: sample in front of the camera`);
-        halfV = Math.max(halfV, Math.abs(u / f));
-        halfH = Math.max(halfH, Math.abs(r / f));
+      // 2. Project every sample into the roll-free basis at a candidate aim (az, el):
+      //    r/f, u/f = dot(d, R)/dot(d, D), dot(d, U)/dot(d, D).
+      const projectAt = (az: number, el: number) => {
+        const D = [Math.cos(el) * Math.sin(az), Math.sin(el), -Math.cos(el) * Math.cos(az)];
+        const R = [Math.cos(az), 0, Math.sin(az)];
+        const U = [-Math.sin(el) * Math.sin(az), Math.cos(el), Math.sin(el) * Math.cos(az)];
+        return samples.map((a) => {
+          const d = [a.x - CAM_POS[0], a.y - CAM_POS[1], a.z - CAM_POS[2]];
+          const f = d[0]! * D[0]! + d[1]! * D[1]! + d[2]! * D[2]!;
+          const r = d[0]! * R[0]! + d[1]! * R[1]! + d[2]! * R[2]!;
+          const u = d[0]! * U[0]! + d[1]! * U[1]! + d[2]! * U[2]!;
+          assert.ok(f > 0, `${name}: sample in front of the camera`);
+          return { t: a.t, r: r / f, u: u / f };
+        });
+      };
+      const angularCentre = (set: typeof samples) => ({
+        az: (Math.min(...set.map((a) => a.az)) + Math.max(...set.map((a) => a.az))) / 2,
+        el: (Math.min(...set.map((a) => a.el)) + Math.max(...set.map((a) => a.el))) / 2,
+      });
+
+      // 3. Guide-step at the full angular bbox centre: required vertical FOV with margin + aspect check.
+      const full = angularCentre(samples);
+      const fullProj = projectAt(full.az, full.el);
+      const halfV = Math.max(...fullProj.map((p) => Math.abs(p.u)));
+      const halfH = Math.max(...fullProj.map((p) => Math.abs(p.r)));
+      const needed = (2 * Math.atan(Math.max(halfV, halfH / aspect) * margin) * 180) / Math.PI;
+
+      // 4. Clamp. If the full arc needs more than fovMaxDeg, the aim is re-centred on apex + descent +
+      //    landing (samples with t ≥ apex time) at fovMaxDeg and the earliest climb is cropped.
+      let centre = full;
+      let expectedFov = Math.max(ARC.fovMinDeg, needed);
+      let expectedClamped = false;
+      if (needed > ARC.fovMaxDeg) {
+        centre = angularCentre(samples.filter((s) => s.t >= apexT));
+        expectedFov = ARC.fovMaxDeg;
+        expectedClamped = true;
       }
-      const expectedFov = Math.max(
-        ARC.fovMinDeg,
-        (2 * Math.atan(Math.max(halfV, halfH / aspect) * margin) * 180) / Math.PI,
-      );
+      const tanV = Math.tan((expectedFov * DEG) / 2);
+      const tanH = tanV * aspect;
+      const expectedFramed = projectAt(centre.az, centre.el).filter(
+        (p) => Math.abs(p.u) <= tanV && Math.abs(p.r) <= tanH,
+      ).length;
 
       const label = `${name} @ ${aspect.toFixed(3)}`;
       close(framing.fovDeg, expectedFov, 1e-9, `${label}: fov`);
-      close(framing.azimuthDeg, (azC * 180) / Math.PI, 1e-9, `${label}: azimuth`);
-      close(framing.elevationDeg, (elC * 180) / Math.PI, 1e-9, `${label}: elevation`);
-      assert.equal(framing.clamped, false);
-      assert.equal(framing.framedCount, framing.sampleCount);
+      close(framing.azimuthDeg, (centre.az * 180) / Math.PI, 1e-9, `${label}: azimuth`);
+      close(framing.elevationDeg, (centre.el * 180) / Math.PI, 1e-9, `${label}: elevation`);
+      assert.equal(framing.clamped, expectedClamped, `${label}: clamp flag`);
+      assert.equal(framing.framedCount, expectedFramed, `${label}: framed count`);
+      if (!expectedClamped) assert.equal(framing.framedCount, framing.sampleCount, `${label}: full arc framed`);
     }
   }
 });
 
 test('portrait aspect binds horizontally: a curving shot gets a wider lens on a tall viewport', () => {
-  // Slice at the worst end of its band: ~19 m of lateral drift at ~70 m downrange is ~13° of azimuth per side,
-  // which needs a larger vertical FOV on a 390×844 portrait viewport than on 1280×800 landscape.
-  const plan = solveLaunch(classifyOutcome(0.87, 0), 0.87, NOISE_RNG);
+  // A deep slice (x = 0.80 → severity ≈ 0.77, ~3.6 m/s² lateral accel under the M4.5 4.0 curve scale): its
+  // azimuth span needs a larger vertical FOV on a 390×844 portrait viewport than on 1280×800 landscape,
+  // while still fitting under fovMaxDeg (higher severities clamp on portrait — see the post-boost test below).
+  const plan = solveLaunch(classifyOutcome(0.8, 0), 0.8, NOISE_RNG);
   const landscape = computeArcFraming(plan, CAM_POS, ASPECT_DESKTOP)!;
   const portrait = computeArcFraming(plan, CAM_POS, ASPECT_PORTRAIT)!;
+  assert.equal(portrait.clamped, false, 'this plan fits on portrait without hitting fovMaxDeg');
 
   assert.ok(landscape.fovDeg > ARC.fovMinDeg + 5, 'landscape FOV is driven by the arc, not fovMinDeg');
   assert.ok(portrait.fovDeg > landscape.fovDeg + 1, `portrait fov ${portrait.fovDeg} > landscape fov ${landscape.fovDeg}`);
@@ -438,6 +459,47 @@ test('FOV clamp: short arcs stay at fovMinDeg; oversized arcs clamp to fovMaxDeg
   });
   function earlyOutside(plan: LaunchParams, cam: THREE.PerspectiveCamera, apexTime: number): boolean {
     return !denseSweepExtent(plan, cam, ARC.skipFirstSeconds, 300).allInside && apexTime > ARC.skipFirstSeconds;
+  }
+});
+
+test('post-boost wide curves: worst-end slice / hook fit on landscape but clamp on a 390×844 portrait viewport (apex + landing stay framed)', () => {
+  // Interaction with the M4.5 slice/hook curve boost (+14.3%: global curveAccelPerRadius 3.5 → 4.0, slice/hook
+  // pairs unchanged [0.6, 1]): the widest curves now exceed the 60° cap on a narrow portrait viewport, so the
+  // clamp fallback (crop the earliest climb, keep apex + descent + landing) is what carries those shots there.
+  const cases: [string, number, number][] = [
+    ['slice', 0.879, 0], // worst reachable slice: x just below the shank threshold
+    ['hook', -0.999, 0], // worst reachable hook: rim
+  ];
+  for (const [name, x, y] of cases) {
+    const plan = solveLaunch(classifyOutcome(x, y), x, NOISE_RNG);
+    const T = closedFormTime(plan);
+    const apexT = plan.vy / g;
+
+    // Landscape (1280×800): the whole arc fits under fovMaxDeg.
+    const landscape = computeArcFraming(plan, CAM_POS, ASPECT_DESKTOP)!;
+    assert.equal(landscape.clamped, false, `${name}: landscape fits the full arc under fovMaxDeg`);
+    assert.ok(landscape.fovDeg < ARC.fovMaxDeg, `${name}: landscape fov ${landscape.fovDeg.toFixed(2)}° < ${ARC.fovMaxDeg}°`);
+    assert.equal(landscape.framedCount, landscape.sampleCount, `${name}: landscape frames every bound sample`);
+    assert.equal(denseSweepExtent(plan, framedCamera(landscape, ASPECT_DESKTOP), ARC.skipFirstSeconds, 500).allInside, true, `${name}: landscape dense sweep inside`);
+
+    // Portrait (390×844): can't fit the whole arc even at fovMaxDeg → clamp + crop the early climb.
+    const portrait = computeArcFraming(plan, CAM_POS, ASPECT_PORTRAIT)!;
+    assert.equal(portrait.clamped, true, `${name}: portrait clamps at fovMaxDeg`);
+    assert.equal(portrait.fovDeg, ARC.fovMaxDeg, `${name}: portrait fov pinned at fovMaxDeg`);
+    assert.ok(portrait.framedCount < portrait.sampleCount, `${name}: early climb cropped on portrait`);
+    const cam = framedCamera(portrait, ASPECT_PORTRAIT);
+    const descent = denseSweepExtent(plan, cam, apexT, 400);
+    assert.equal(descent.allInside, true, `${name}: apex → descent → landing stay framed on portrait (first outside at t=${descent.firstOutsideT})`);
+    assert.ok(isInFrame(ndcAt(plan, apexT, cam)), `${name}: apex framed on portrait`);
+    assert.ok(isInFrame(ndcAt(plan, T, cam)), `${name}: landing framed on portrait`);
+    const early = denseSweepExtent(plan, cam, ARC.skipFirstSeconds, 400);
+    assert.equal(early.allInside, false, `${name}: early climb is what gets cropped on portrait`);
+    assert.ok(early.firstOutsideT > 0 && early.firstOutsideT < apexT, `${name}: cropping confined to the climb before the apex`);
+
+    // Precondition: it is the widened curve that pushes the portrait framing over the cap.
+    const lifted = withArcConfig({ fovMaxDeg: 150 }, () => computeArcFraming(plan, CAM_POS, ASPECT_PORTRAIT)!);
+    assert.equal(lifted.clamped, false);
+    assert.ok(lifted.fovDeg > ARC.fovMaxDeg, `${name}: portrait would need ${lifted.fovDeg.toFixed(2)}° > fovMaxDeg ${ARC.fovMaxDeg}°`);
   }
 });
 

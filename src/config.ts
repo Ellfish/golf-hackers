@@ -631,7 +631,12 @@ export const config: GameConfig = {
 
   physics: {
     gravity: 9.81, // PLAN default (§9)
-    curveAccelPerRadius: 3.5, // chosen default: m/s² per unit severity — ≈40 m of bend at full severity on a 7-iron flight
+    // M4.5 slice/hook boost (3.5 → 4.0, +14.3%): the slice read too much like a standard fade and the hook
+    // too much like a standard draw, so the GLOBAL curve scale was raised and every non-slice/hook curve pair
+    // compensated ×0.875 (rounded) to keep its pre-boost effective acceleration. Slice/hook pairs are already at
+    // the severity-1 clamp, so only this global scale can lift them (unchanged [0.6, 1]: 2.1 → 2.4 m/s² at band
+    // entry, 3.5 → 4.0 m/s² at worst). ≈46 m of bend at full severity on a 7-iron flight (was ≈40 m at 3.5).
+    curveAccelPerRadius: 4.0, // chosen default: m/s² per unit severity
     mistakeNoisePct: 2, // PLAN default (§6.3 / §9)
     substepHz: 120, // M4 chosen default: fixed 120 Hz flight/roll substeps, mirroring swing.substepHz
     minCarryM: 1, // PLAN open item #18: degenerate solver clamp
@@ -644,15 +649,15 @@ export const config: GameConfig = {
     perfect: { carryPct: [100, 100], apexPct: [100, 100], startDirDeg: [0, 0], curve: [0, 0], curveDir: 0, roll: 'long' }, // deterministic max
     good: { carryPct: [100, 84], apexPct: [100, 88], startDirDeg: [0, 0], curve: [0, 0], curveDir: 0, roll: 'medium' },
     thin: { carryPct: [85, 55], apexPct: [75, 45], startDirDeg: [0, 0], curve: [0, 0], curveDir: 0, roll: 'long' }, // low runner
-    top: { carryPct: [35, 12], apexPct: [8, 2], startDirDeg: [0, 3], curve: [0, 0.15], curveDir: 0, roll: 'long' }, // mostly roll; startDir = magnitude cap, sign follows x (M4)
+    top: { carryPct: [35, 12], apexPct: [8, 2], startDirDeg: [0, 3], curve: [0, 0.13], curveDir: 0, roll: 'long' }, // mostly roll; startDir = magnitude cap, sign follows x (M4); M4.5 curve [0, 0.15] → [0, 0.13] (×0.875, −1.0% vs pre-boost effective accel at the 4.0 global scale)
     miss: { carryPct: [0, 0], apexPct: [0, 0], startDirDeg: [0, 0], curve: [0, 0], curveDir: 0, roll: 'none' }, // the whiff
     highFace: { carryPct: [85, 55], apexPct: [100, 115], startDirDeg: [0, 0], curve: [0, 0], curveDir: 0, roll: 'short' }, // floaty high, short (research)
-    chunk: { carryPct: [18, 5], apexPct: [35, 2], startDirDeg: [0, 3], curve: [0, 0.15], curveDir: 0, roll: 'none' }, // pop-up → dribble (decision #5)
-    heel: { carryPct: [85, 65], apexPct: [95, 85], startDirDeg: [0, -8], curve: [0.15, 0.6], curveDir: 1, roll: 'medium' }, // starts LEFT, curves RIGHT
-    slice: { carryPct: [65, 45], apexPct: [90, 75], startDirDeg: [-5, -10], curve: [0.6, 1], curveDir: 1, roll: 'short' },
-    shank: { carryPct: [20, 8], apexPct: [15, 5], startDirDeg: [25, 35], curve: [0.2, 0.4], curveDir: 1, roll: 'tiny' }, // hard right, low, tiny
-    toe: { carryPct: [88, 70], apexPct: [100, 90], startDirDeg: [0, 8], curve: [0.15, 0.6], curveDir: -1, roll: 'medium' }, // starts RIGHT, curves LEFT
-    hook: { carryPct: [70, 50], apexPct: [95, 80], startDirDeg: [5, 10], curve: [0.6, 1], curveDir: -1, roll: 'short' },
+    chunk: { carryPct: [18, 5], apexPct: [35, 2], startDirDeg: [0, 3], curve: [0, 0.13], curveDir: 0, roll: 'none' }, // pop-up → dribble (decision #5); M4.5 curve [0, 0.15] → [0, 0.13] (×0.875, −1.0% vs pre-boost effective accel at the 4.0 global scale)
+    heel: { carryPct: [85, 65], apexPct: [95, 85], startDirDeg: [0, -8], curve: [0.13, 0.53], curveDir: 1, roll: 'medium' }, // starts LEFT, curves RIGHT; M4.5 curve [0.15, 0.6] → [0.13, 0.53] (×0.875, −0.95% / +0.95% vs pre-boost effective accel at the 4.0 global scale)
+    slice: { carryPct: [65, 45], apexPct: [90, 75], startDirDeg: [-5, -10], curve: [0.6, 1], curveDir: 1, roll: 'short' }, // M4.5 slice/hook boost: pair unchanged, effective accel 2.1 → 2.4 (entry) and 3.5 → 4.0 (worst) m/s² under curveAccelPerRadius 4.0
+    shank: { carryPct: [20, 8], apexPct: [15, 5], startDirDeg: [25, 35], curve: [0.18, 0.35], curveDir: 1, roll: 'tiny' }, // hard right, low, tiny; M4.5 curve [0.2, 0.4] → [0.18, 0.35] (×0.875, +2.9% / 0% vs pre-boost effective accel at the 4.0 global scale)
+    toe: { carryPct: [88, 70], apexPct: [100, 90], startDirDeg: [0, 8], curve: [0.13, 0.53], curveDir: -1, roll: 'medium' }, // starts RIGHT, curves LEFT; M4.5 curve [0.15, 0.6] → [0.13, 0.53] (×0.875, −0.95% / +0.95% vs pre-boost effective accel at the 4.0 global scale)
+    hook: { carryPct: [70, 50], apexPct: [95, 80], startDirDeg: [5, 10], curve: [0.6, 1], curveDir: -1, roll: 'short' }, // M4.5 slice/hook boost: pair unchanged, effective accel −2.1 → −2.4 (entry) and −3.5 → −4.0 (worst) m/s² under curveAccelPerRadius 4.0
     rollFrictionScale: { long: 0.7, medium: 1, short: 1.6, tiny: 3 }, // chosen defaults; 'none' stops dead
   },
 
