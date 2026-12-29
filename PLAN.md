@@ -50,7 +50,7 @@ READY ──any key/tap──▶ SWING ──timer expires──▶ IMPACT ─�
 ```
 
 - **READY** — ball teed at origin, camera at initial framing, device-adaptive prompt: **"tap to swing"** on touch/mobile devices, **"press any key to swing"** otherwise (same coarse-pointer detection as the M2 touch hint). Any keydown or pointerdown starts the swing on every device.
-- **SWING** — timer bar drains (`swing.timerSeconds`); crosshair spawns at a random position and drifts; player herds it. No early lock-in — the timer always runs out; that's the pressure (flagged as open item #7).
+- **SWING** — timer bar drains (`swing.timerSeconds`); crosshair spawns at a random position and drifts; player herds it. **Hidden S key (decided — was open item #7):** pressing S takes the shot immediately at the current crosshair position. Desktop keyboards only, no mobile equivalent, never shown in any UI (a source-code-documented secret, like R). The full timer still runs unless S is pressed.
 - **IMPACT** — club face sweeps in (`anim.clubSwingMs`), outcome computed from the crosshair position sampled at expiry, rings flash the outcome colour, label pops. Whiff (MISS) plays the club passing over the ball.
 - **FLIGHT** — ball integrates the solved trajectory + lateral curve; trail follows; drone camera chases after `follow.delaySeconds`; counters count up (apex latches at its maximum, never animates back down).
 - **ROLL** — ground friction decelerates the ball; distance counter keeps counting; good/perfect shots roll longer.
@@ -352,7 +352,7 @@ Handoff rules:
 
 ### Open items (defaults chosen — veto any before/while building)
 
-7. **No early lock-in:** the timer always runs its full course (per the brief's wording). Alternative: allow Space/tap to finish early and sample immediately.
+7. **Early shot — DECIDED (2026-12-29):** the hidden **S** key takes the shot immediately at the current crosshair position — desktop keyboards only, no mobile equivalent, never shown in any UI; documented in source code (same secrecy standard as R). Originally "the timer always runs its full course (per the brief's wording)"; superseded by user decision.
 8. **Label precedence:** bands first (MISS > SHANK > TOP > CHUNK > HOOK > SLICE), then dominant flaw outside the good ring. TOP covers the thin→top spectrum; CHUNK covers the fat→chunk spectrum (no separate "thin"/"fat" labels in v1).
 9. **Boundaries:** bands use strict `>`; rings use `≤` — a point exactly on a threshold always resolves to the milder zone.
 10. **Timer-end sampling:** the crosshair position is sampled on the last fixed substep at/before expiry — deterministic regardless of frame hitches.
