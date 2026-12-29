@@ -62,10 +62,97 @@ export interface SwingConfig {
   driftFrequency: number;
   /** Per-second velocity damping: v *= exp(−damping · dt). */
   damping: number;
+  /** Fixed simulation substep rate for the crosshair dynamics, Hz (PLAN §5: 120). */
+  substepHz: number;
   /** Random start annulus, inner radius, % of ring radius. */
   startRadiusMinPct: number;
   /** Random start annulus, outer radius, % of ring radius. */
   startRadiusMaxPct: number;
+}
+
+/** A stroked ring: core line plus an optional dark outline on both sides for contrast on the pastel field. */
+export interface RingStrokeConfig {
+  /** Core line width, metres (world scale, so it stays proportional to the ball at any viewport). */
+  widthM: number;
+  /** Core colour (CSS hex, sRGB). */
+  color: string;
+  /** Core opacity, 0–1. */
+  opacity: number;
+  /** Dark outline added on each side of the core, metres (0 = no outline). */
+  outlineM: number;
+  /** Outline colour (CSS hex, sRGB). */
+  outlineColor: string;
+  /** Outline opacity, 0–1. */
+  outlineOpacity: number;
+}
+
+/** Target rings around the teed ball (PLAN.md §5, §8; decision #6). */
+export interface RingsConfig {
+  /**
+   * Target-ring radius as a multiple of the ball radius (PLAN §5 M1 finding: 2.75).
+   * Decision #6 relation: keep `zones.goodRadiusPct = 100 / radiusMultiple` so the
+   * good zone stays exactly the ball's silhouette.
+   */
+  radiusMultiple: number;
+  /** Outer edge ring — the target boundary the crosshair is hard-clamped inside. */
+  edge: RingStrokeConfig;
+  /** Faint confirmation halo just beyond the ball silhouette (decision #6: the ball edge IS the good zone). */
+  goodHalo: {
+    /** Draw the halo at all; false lets the ball edge speak for itself. */
+    enabled: boolean;
+    /** Halo centre radius, % of ring radius (sits just outside `zones.goodRadiusPct` ≈ the ball silhouette). */
+    radiusPct: number;
+    /** Visible halo thickness (soft Gaussian falloff, sigma = widthM / 2.5), metres. */
+    widthM: number;
+    /** Halo colour (CSS hex, sRGB). */
+    color: string;
+    /** Peak halo opacity, 0–1. */
+    opacity: number;
+  };
+  /** Small sweet-spot ring at the ball's centre (radius = `zones.perfectRadiusPct`). */
+  sweetSpot: RingStrokeConfig;
+}
+
+/** Chunky steering reticle (PLAN.md §5, §8). All sizes in metres at the tee framing. */
+export interface CrosshairConfig {
+  /** Distance from the reticle centre to the tip of each arm, metres. */
+  reachM: number;
+  /** Half-thickness of each arm (capsule radius), metres. */
+  armHalfWidthM: number;
+  /** Clear gap between the centre dot and the nearest point of each arm, metres. */
+  gapM: number;
+  /** Radius of the centre dot, metres. */
+  dotRadiusM: number;
+  /** Black outline thickness around the whole reticle, metres. */
+  outlineM: number;
+  /** Fill colour (CSS hex, sRGB). */
+  fillColor: string;
+  /** Outline colour (CSS hex, sRGB). */
+  outlineColor: string;
+  /** Fill opacity, 0–1. */
+  fillOpacity: number;
+  /** Outline opacity, 0–1. */
+  outlineOpacity: number;
+  /** In-plane lean per unit of lateral velocity, degrees per ring-radius/s (tilts slightly with velocity, §8). */
+  tiltDegPerRadiusPerSec: number;
+  /** Maximum lean, degrees. */
+  tiltMaxDeg: number;
+}
+
+/** Relative-drag pointer steering (decision #3). */
+export interface InputConfig {
+  /** Drag speed that maps to full-strength steering (input vector magnitude 1), CSS px/s. */
+  dragFullForcePxPerSec: number;
+  /** One-pole smoothing rate for the drag input vector, 1/s (higher = snappier, lower = smoother). */
+  dragSmoothing: number;
+}
+
+/** HTML overlay UI (PLAN.md §8). Layout and sizes are CSS; these are the tunables shared with config. */
+export interface UiConfig {
+  /** Fill colour of arrow-key caps while their direction is active (CSS hex, sRGB). */
+  indicatorActiveColor: string;
+  /** Hint shown instead of the arrow cluster on touch / coarse-pointer devices. */
+  touchHint: string;
 }
 
 export interface CameraConfig {
@@ -211,11 +298,15 @@ export interface GameConfig {
   /** Id of the club in play (must match a `clubs[].id`). */
   activeClubId: string;
   zones: ZonesConfig;
+  rings: RingsConfig;
   swing: SwingConfig;
+  crosshair: CrosshairConfig;
+  input: InputConfig;
   camera: CameraConfig;
   anim: AnimConfig;
   physics: PhysicsConfig;
   scene: SceneConfig;
+  ui: UiConfig;
   /**
    * `overlay` is OR-ed with the `?debug=1` URL override.
    * `seed` / `forceZone` mirror `?seed=` / `?zone=` (behaviour lands with M3+).
@@ -248,14 +339,61 @@ export const config: GameConfig = {
     hookBandPct: 62.0, // PLAN default (§6.1)
   },
 
+  rings: {
+    radiusMultiple: 2.75, // PLAN default (§5 M1 finding): target ring = 2.75 × ball radius ≈ 59 mm, fits the middle third on desktop and 390 px portrait
+    edge: {
+      widthM: 0.0016, // chosen default: ~3.6 px core at the 1280×800 tee framing — thin but clearly visible
+      color: '#ffffff', // chosen default: clean white edge ring
+      opacity: 0.95, // chosen default
+      outlineM: 0.0006, // chosen default: ~1.3 px dark halo each side keeps the ring crisp on the pastel green
+      outlineColor: '#0b1c11', // chosen default: deep green-black ink
+      outlineOpacity: 0.32, // chosen default: subtle, not a hard cartoon stroke
+    },
+    goodHalo: {
+      enabled: true, // chosen default: faint confirmation halo just outside the ball edge (decision #6)
+      radiusPct: 38.6, // chosen default: ~2 pp beyond zones.goodRadiusPct (36.4) ⇒ ~3 px outside the silhouette
+      widthM: 0.0018, // chosen default: soft glow ≈ 4 px wide (sigma = width / 2.5)
+      color: '#ffffff', // chosen default
+      opacity: 0.3, // chosen default: very faint — the ball edge is the real good-zone marker
+    },
+    sweetSpot: {
+      widthM: 0.0011, // chosen default: ~2.5 px gold core, ≈ half of zones.perfectRadiusPct's 10.6 px radius
+      color: '#ffb020', // chosen default: warm gold accent — reads as "aim here" and contrasts with the white ball
+      opacity: 1.0, // chosen default
+      outlineM: 0.00045, // chosen default: ~1 px dark ink outline for contrast on the white ball
+      outlineColor: '#1b1206', // chosen default: warm near-black ink
+      outlineOpacity: 0.8, // chosen default
+    },
+  },
+
   swing: {
     timerSeconds: 3.5, // PLAN default (§6.1 / §9)
     inputForce: 2.5, // chosen default: radii/s² — with damping 2.0, ~0.7 radii of travel per second of held input
     driftStrength: 0.9, // chosen default: radii/s² — ~36% of inputForce, a real nuisance but heritable
     driftFrequency: 0.45, // chosen default: Hz — base frequency of the three-sine drift per axis
     damping: 2.0, // chosen default: 1/s — snappy response, settles quickly
+    substepHz: 120, // PLAN default (§5): fixed 120 Hz substeps, deterministic under frame jitter
     startRadiusMinPct: 40.0, // PLAN default (§6.1)
     startRadiusMaxPct: 80.0, // PLAN default (§6.1)
+  },
+
+  crosshair: {
+    reachM: 0.0074, // chosen default: arm tips ~16.5 px from centre at 1280×800 (reticle ≈ 36 px across incl. outline)
+    armHalfWidthM: 0.00105, // chosen default: ~4.7 px thick fill arms (7 px incl. both outline edges)
+    gapM: 0.0026, // chosen default: clear ~1 px gap between the dot outline and the arm outlines (not a merged blob)
+    dotRadiusM: 0.001, // chosen default: ~2.2 px radius centre dot (4.5 px diameter)
+    outlineM: 0.00055, // chosen default: ~1.2 px black outline around every part of the reticle
+    fillColor: '#ffffff', // chosen default: white reticle, black outline reads on ball, field and void
+    outlineColor: '#05080c', // chosen default: near-black ink
+    fillOpacity: 0.98, // chosen default
+    outlineOpacity: 0.92, // chosen default
+    tiltDegPerRadiusPerSec: 9.0, // chosen default: ~11° lean at terminal lateral speed (2.5 / 2.0 = 1.25 radii/s)
+    tiltMaxDeg: 14.0, // chosen default: cap on the lean so the reticle never spins
+  },
+
+  input: {
+    dragFullForcePxPerSec: 900, // chosen default: a brisk ~15 px/frame swipe at 60 fps gives full steering force
+    dragSmoothing: 25, // chosen default: 1/s one-pole filter (≈40 ms time constant) — smooth drags, ~0.1 s to stop
   },
 
   camera: {
@@ -346,6 +484,11 @@ export const config: GameConfig = {
       radiusM: 0.055, // chosen default: ~2.5 ball radii, soft grounding blob
       opacity: 0.42, // chosen default: subtle darkening of the turf
     },
+  },
+
+  ui: {
+    indicatorActiveColor: '#ffd84a', // chosen default: warm yellow keycap fill — matches the sweet-spot gold family
+    touchHint: 'drag to steer', // PLAN §8 wording
   },
 
   debug: {

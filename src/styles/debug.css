@@ -1,4 +1,4 @@
-/* Debug HUD: FPS + frame time, shown only with ?debug=1 (toggled in src/main.ts). */
+/* Debug HUD: perf + crosshair telemetry, shown only with ?debug=1 (toggled in src/main.ts). */
 
 .debug-overlay {
   position: fixed;
@@ -6,8 +6,9 @@
   left: max(10px, env(safe-area-inset-left));
   z-index: 100;
   display: flex;
-  align-items: baseline;
-  gap: 6px;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 5px;
   padding: 7px 11px;
   border: 1px solid rgba(255, 255, 255, 0.16);
   border-radius: 10px;
@@ -26,10 +27,27 @@
   display: none;
 }
 
+.debug-row {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+}
+
+.debug-metric {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+}
+
 .debug-value {
   color: #7dff8a;
   font-size: 15px;
   font-weight: 700;
+}
+
+/* Crosshair telemetry (normalised x, y in ring-radius units + r%). */
+.debug-value--aim {
+  color: #7dd3fc;
 }
 
 .debug-sep {

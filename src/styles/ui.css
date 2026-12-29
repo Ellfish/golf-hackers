@@ -1,2 +1,120 @@
-/* Game UI overlay styles — key indicator, timer bar, counters, shot label, result (M2+). */
-/* Stub created with the M0 scaffold (PLAN.md §2) — no rules yet. */
+/* Game UI overlay (M2+): steering arrow-key indicator and touch hint.
+   Later milestones add the timer bar, counters, shot label and result here. */
+
+.ui-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 20; /* above the canvas + vignette (10), below the debug HUD (100) */
+  pointer-events: none;
+}
+
+/* --- Arrow-key indicator: top-left cluster (PLAN.md §8) ------------------- */
+
+.steer-indicator {
+  position: absolute;
+  top: max(18px, env(safe-area-inset-top));
+  left: max(18px, env(safe-area-inset-left));
+  display: grid;
+  grid-template-columns: repeat(3, 46px);
+  grid-template-rows: repeat(2, 46px);
+  gap: 7px;
+}
+
+.steer-key {
+  display: grid;
+  place-items: center;
+  border: 2px solid rgba(255, 255, 255, 0.28);
+  border-radius: 12px;
+  background: rgba(6, 14, 9, 0.36);
+  transition:
+    background-color 70ms linear,
+    border-color 70ms linear,
+    box-shadow 70ms linear,
+    transform 70ms ease-out;
+}
+
+.steer-key svg {
+  width: 60%;
+  height: 60%;
+  fill: rgba(255, 255, 255, 0.74);
+  transition: fill 70ms linear;
+}
+
+.steer-key--up {
+  grid-column: 2;
+  grid-row: 1;
+}
+
+.steer-key--left {
+  grid-column: 1;
+  grid-row: 2;
+}
+
+.steer-key--down {
+  grid-column: 2;
+  grid-row: 2;
+}
+
+.steer-key--right {
+  grid-column: 3;
+  grid-row: 2;
+}
+
+.steer-key.is-active {
+  border-color: var(--indicator-active-color, #ffd84a);
+  background: var(--indicator-active-color, #ffd84a);
+  box-shadow: 0 0 16px color-mix(in srgb, var(--indicator-active-color, #ffd84a) 45%, transparent);
+  transform: translateY(1px) scale(0.94);
+}
+
+.steer-key.is-active svg {
+  fill: #16130a;
+}
+
+/* --- Touch hint: replaces the key cluster on touch / coarse-pointer devices --- */
+
+.steer-hint {
+  position: absolute;
+  top: max(18px, env(safe-area-inset-top));
+  left: max(18px, env(safe-area-inset-left));
+  display: none;
+  align-items: center;
+  gap: 9px;
+  padding: 10px 16px 10px 13px;
+  border: 2px solid rgba(255, 255, 255, 0.24);
+  border-radius: 999px;
+  background: rgba(6, 14, 9, 0.42);
+  color: rgba(255, 255, 255, 0.92);
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.steer-hint svg {
+  width: 26px;
+  height: 20px;
+  fill: none;
+  stroke: var(--indicator-active-color, #ffd84a);
+  stroke-width: 2.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+@media (hover: none) and (pointer: coarse) {
+  .steer-indicator {
+    display: none;
+  }
+
+  .steer-hint {
+    display: flex;
+  }
+}
+
+/* --- Clearance for the debug HUD (?debug=1 toggles body.debug-on) ---------- */
+
+.debug-on .steer-indicator,
+.debug-on .steer-hint {
+  top: calc(max(10px, env(safe-area-inset-top)) + 72px);
+}

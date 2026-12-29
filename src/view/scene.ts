@@ -1,20 +1,34 @@
 import * as THREE from 'three';
 import { config } from '../config';
 import { createBall, type BallView } from './ball';
+import { createCrosshairView, type CrosshairView } from './crosshair';
 import { createGround } from './ground';
+import { createRings, type RingsView } from './rings';
 
 /**
- * Scene assembly (M1): the black-void stage — fog to black, the toon lighting
- * rig (hemisphere fill + one key light, no shadow maps), the striped ground and
- * the teed ball. Everything is static in M1; `Stage.update` is the per-frame
- * hook later milestones animate through.
+ * Scene assembly (M1 + M2): the black-void stage — fog to black, the toon
+ * lighting rig (hemisphere fill + one key light, no shadow maps), the striped
+ * ground and the teed ball. M2 adds the aiming rig: target rings + crosshair
+ * sharing one billboarded group centred on the teed ball, rotated to the
+ * camera every frame so both read as flat circles despite the camera pitch
+ * (PLAN.md §5). `Stage.update` stays the per-frame hook later milestones use.
  */
 
 export interface Stage {
   readonly scene: THREE.Scene;
   readonly ball: BallView;
-  /** Per-frame view update hook (allocation-free). Static stage in M1. */
-  update(dt: number): void;
+  readonly rings: RingsView;
+  readonly crosshair: CrosshairView;
+  /**
+   * Per-frame view update hook (allocation-free): billboards the aiming rig to
+   * face the camera. `dt` is unused in M2 (M5 animates the ring flash here).
+   */
+  update(dt: number, camera: THREE.Camera): void;
+  /**
+   * Moves the crosshair reticle: `x`, `y` in ring-radius units (+x right,
+   * +y up, already clamped to the unit circle) and `tiltRadians`.
+   */
+  setAim(x: number, y: number, tiltRadians: number): void;
 }
 
 /** Void / fog colour — pure black, matching the M0 clear colour (PLAN.md §3). */
@@ -74,11 +88,30 @@ export function createStage(): Stage {
   const ball = createBall(gradientMap);
   scene.add(ball.root);
 
+  // Aiming rig (M2): target rings + crosshair, concentric on the teed ball.
+  // The rig's +Z faces the camera (update below), so children live in a flat
+  // XY plane: +x right, +y up, distances in metres.
+  const rings = createRings();
+  const crosshair = createCrosshairView(rings.radiusM);
+  const aimRig = new THREE.Group();
+  aimRig.name = 'aiming-rig';
+  aimRig.position.set(0, ball.teeCentreY, 0);
+  aimRig.add(rings.mesh, crosshair.mesh);
+  scene.add(aimRig);
+
   return {
     scene,
     ball,
-    update: (_dt: number): void => {
-      // M1: nothing moves yet. M4+ animates the ball and shadow here.
+    rings,
+    crosshair,
+    update: (_dt: number, camera: THREE.Camera): void => {
+      // Billboard: same world orientation as the camera ⇒ the rings' local XY
+      // plane is screen-parallel through the ball's centre. Camera is static in
+      // M2; when M6 moves it, the rig follows automatically.
+      aimRig.quaternion.copy(camera.quaternion);
+    },
+    setAim: (x: number, y: number, tiltRadians: number): void => {
+      crosshair.setPose(x, y, tiltRadians);
     },
   };
 }

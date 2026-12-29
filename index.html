@@ -18,15 +18,25 @@
     <!-- Static vignette overlay; strength comes from config.camera.vignette.strength via --vignette-strength. -->
     <div id="vignette" class="vignette" aria-hidden="true"></div>
 
-    <!-- FPS / frame-time / draw-call readout. Shown only with ?debug=1 (or config.debug.overlay). -->
+    <!-- HTML UI overlays (M2+: steering indicator / touch hint; later the timer bar, counters, label, result). -->
+    <div id="ui-layer" class="ui-layer" aria-hidden="true"></div>
+
+    <!-- FPS / frame-time / draw-call / crosshair readout. Shown only with ?debug=1 (or config.debug.overlay). -->
     <div id="debug-overlay" class="debug-overlay" aria-hidden="true" hidden>
-      <span class="debug-metric"><span id="debug-fps" class="debug-value">--</span> FPS</span>
-      <span class="debug-sep">·</span>
-      <span class="debug-metric"><span id="debug-frame-ms" class="debug-value">--</span> ms</span>
-      <span class="debug-sep">·</span>
-      <span class="debug-metric"><span id="debug-calls" class="debug-value">--</span> calls</span>
-      <span class="debug-sep">·</span>
-      <span class="debug-metric"><span id="debug-tris" class="debug-value">--</span> tris</span>
+      <div class="debug-row">
+        <span class="debug-metric"><span id="debug-fps" class="debug-value">--</span> FPS</span>
+        <span class="debug-sep">·</span>
+        <span class="debug-metric"><span id="debug-frame-ms" class="debug-value">--</span> ms</span>
+        <span class="debug-sep">·</span>
+        <span class="debug-metric"><span id="debug-calls" class="debug-value">--</span> calls</span>
+        <span class="debug-sep">·</span>
+        <span class="debug-metric"><span id="debug-tris" class="debug-value">--</span> tris</span>
+      </div>
+      <div class="debug-row">
+        <span class="debug-metric">CH <span id="debug-ch" class="debug-value debug-value--aim">+0.00, +0.00</span></span>
+        <span class="debug-sep">·</span>
+        <span class="debug-metric">r <span id="debug-r" class="debug-value debug-value--aim">0.0%</span></span>
+      </div>
     </div>
 
     <script type="module" src="/src/main.ts"></script>
