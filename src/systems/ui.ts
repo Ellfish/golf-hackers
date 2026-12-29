@@ -15,14 +15,17 @@ import { createCounters } from './counters';
  *       under the shot label is gone: the real counters replace it. Counters are
  *       visible during FLIGHT, ROLL and RESULT and hidden (reset) in READY/SWING.
  *
- * Visibility is driven by one attribute, `#ui-layer[data-state="ready|swing|impact|flight|roll|result"]`:
+ * Visibility is driven by one attribute, `#ui-layer[data-state="ready|swing|impact|flight|roll|result|flyback"]`:
  *   ready          → prompt only;
  *   swing          → indicator/hint + timer bar;
  *   impact (M5)    → nothing extra: the timer bar is gone, the counters are not
  *                    up yet; the shot label is class-driven (hidden until contact,
  *                    when it pops inside IMPACT);
  *   flight / roll  → counters; shot label stays (it is toggled by class, not state);
- *   result         → counters + shot label.
+ *   result         → counters + shot label;
+ *   flyback (M6)   → nothing: the UI has reset for the flight home (label hidden,
+ *                    counters zeroed/hidden by FLY-BACK.enter), and the READY prompt
+ *                    deliberately waits for READY because input is ignored mid-flight.
  *
  * M5: the shot label pops at the contact instant (states/impact.ts calls
  * `showOutcome`), and its CSS pop transition duration comes from
@@ -36,7 +39,7 @@ import { createCounters } from './counters';
  * integer actually changes (at most a few dozen writes per shot).
  */
 
-export type UiState = 'ready' | 'swing' | 'impact' | 'flight' | 'roll' | 'result';
+export type UiState = 'ready' | 'swing' | 'impact' | 'flight' | 'roll' | 'result' | 'flyback';
 
 export interface UiOverlay {
   /** Lights the arrow glyphs from the live steering vector (x right, y up, |v| ≤ 1). */

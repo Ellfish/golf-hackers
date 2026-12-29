@@ -61,13 +61,21 @@
         <span class="debug-sep">·</span>
         <span class="debug-metric">X <span id="debug-x" class="debug-value debug-value--live">--</span></span>
       </div>
-      <!-- M4.5 interim arc preview: live camera lens + aim (absolute world angles: az 0 = downrange −Z, + right; el 0 = horizontal, + up). -->
+      <!-- M6 camera probe, refreshed every frame: lens fov, camera→ball distance, aim (absolute world angles: az 0 = downrange −Z, + right; el 0 = horizontal, + up). -->
       <div class="debug-row">
         <span class="debug-metric">CAM <span id="debug-cam-fov" class="debug-value debug-value--cam">--</span></span>
+        <span class="debug-sep">·</span>
+        <span class="debug-metric">d <span id="debug-cam-dist" class="debug-value debug-value--cam">--</span></span>
         <span class="debug-sep">·</span>
         <span class="debug-metric">az <span id="debug-cam-az" class="debug-value debug-value--cam">--</span></span>
         <span class="debug-sep">·</span>
         <span class="debug-metric">el <span id="debug-cam-el" class="debug-value debug-value--cam">--</span></span>
+      </div>
+      <!-- M6: live fog near / far (m) from the camera rig's tee ↔ flight blend, and the ball minimum-apparent-size scale. -->
+      <div class="debug-row">
+        <span class="debug-metric">FOG <span id="debug-fog" class="debug-value debug-value--cam">--</span></span>
+        <span class="debug-sep">·</span>
+        <span class="debug-metric">BALL <span id="debug-ball-scale" class="debug-value debug-value--cam">--</span></span>
       </div>
     </div>
 

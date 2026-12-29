@@ -15,6 +15,7 @@ import { createImpactState } from './states/impact';
 import { createFlightState } from './states/flight';
 import { createRollState } from './states/roll';
 import { createResultState } from './states/result';
+import { createFlyBackState } from './states/flyback';
 import type { GameContext, GameState } from './states/game-state';
 import { createStage } from './view/scene';
 import './styles/base.css';
@@ -41,7 +42,7 @@ import './styles/debug.css';
  *       sweep (M5) and FLY-BACK (M6) remain stubs; RESULT auto-expires over
  *       `anim.resultHoldSeconds` (any-input skip is M7). R (hidden) aborts any
  *       active state straight to READY with a clean reset.
- *   M4.5: INTERIM arc-preview framing (temporary; M6's drone follow replaces it) —
+ *   M4.5: arc-preview framing (was temporary; kept as the optional arc debug view) —
  *       at FLIGHT enter the camera keeps the tee position and eases once to the
  *       framing that fits the closed-form flight arc (systems/arc-preview.ts +
  *       camera.ts createCameraRig); READY cuts instantly back to the tee framing;
@@ -63,6 +64,22 @@ import './styles/debug.css';
  *       on the tee framing). The club's follow-through + fade continue into
  *       early FLIGHT / RESULT via advanceClubSwing. MISS passes the club over
  *       the ball with no flash and no launch. R aborts IMPACT to a clean READY.
+ *   M6: drone camera — the complete PLAN §4 loop, no stubs left:
+ *       READY → SWING → IMPACT → FLIGHT → ROLL → RESULT → FLY-BACK → READY.
+ *       Default flight camera is the drone chase (states/flight.ts arms it at
+ *       FLIGHT enter): tee framing held for camera.follow.delaySeconds, then a
+ *       damped chase behind/above the ball through FLIGHT / ROLL / RESULT, with
+ *       FOV easing 34° → 55° and the fog blending tee (0.65/2.9 m) → flight
+ *       (scene.fog.flightNearM/flightFarM). RESULT expiry → FLY-BACK
+ *       (states/flyback.ts): position/lookAt/FOV/fog ease back to the exact tee
+ *       framing over camera.flyBack.seconds (inOutCubic), the resting ball is
+ *       re-teed once it leaves the frame, UI resets, then READY. Ball mesh +
+ *       blob shadow scale up to honour scene.ball.minApparentPx. The M4.5 arc
+ *       debug view is KEPT as an optional mode: `camera.arcPreview.enabled`
+ *       (now false by default) or `?arc=1` — fixed tee position, eased re-aim
+ *       at FLIGHT enter, tee fog, M4.5 instant cut at READY; the drone chase
+ *       does not run. R aborts any state straight to READY (instant tee cut).
+ *       Debug HUD gains camera distance, fog and ball-scale readouts.
  */
 
 // Render-loop constants — NOT gameplay tunables (those live in config.ts).
@@ -103,8 +120,11 @@ interface DebugReadout {
   readonly peak: HTMLElement;
   readonly side: HTMLElement;
   readonly camFov: HTMLElement;
+  readonly camDist: HTMLElement;
   readonly camAz: HTMLElement;
   readonly camEl: HTMLElement;
+  readonly fog: HTMLElement;
+  readonly ballScale: HTMLElement;
 }
 
 function requireElement<T extends HTMLElement>(id: string): T {
@@ -131,6 +151,10 @@ function boot(): void {
   const canvas = requireElement<HTMLCanvasElement>('game-canvas');
   const urlParams = parseUrlParams();
   const showDebugOverlay = config.debug.overlay || urlParams.debug;
+  // M6: the flight camera for this session. Default = drone follow; the M4.5 arc
+  // debug view is opt-in per config (`camera.arcPreview.enabled`, false since M6)
+  // or per session (`?arc=1`). The two modes are mutually exclusive.
+  const arcView = config.camera.arcPreview.enabled || urlParams.arc;
 
   // --- Test harness params (PLAN §9 / §12) ---------------------------------
   // `?seed=` → config.debug.seed → random. One RNG stream per session drives every
@@ -168,10 +192,10 @@ function boot(): void {
   renderer.setClearColor(CLEAR_COLOR, 1);
 
   // --- Scene & camera (M1 stage + M2 aiming rig + M4 trail, framed from config.camera.initial) ---
-  // M4.5: the rig carries the interim arc-preview transition (tee framing + eased re-aim).
+  // M6: the rig carries the drone follow + fly-back (default) or the M4.5 arc debug view (`arcView`).
   const trailBuffer = createTrailBuffer(config.anim.trail.points);
   const stage = createStage(trailBuffer);
-  const cameraRig = createCameraRig(1);
+  const cameraRig = createCameraRig(1, arcView);
   const camera = cameraRig.camera;
   const ballCentreY = stage.ball.teeCentreY;
 
@@ -191,6 +215,7 @@ function boot(): void {
   let flight!: GameState;
   let roll!: GameState;
   let result!: GameState;
+  let flyBack!: GameState;
 
   const ctx: GameContext = {
     input,
@@ -231,13 +256,27 @@ function boot(): void {
       stage.freezeTrail();
     },
     clearTrail: (): void => {
+      // Empty the pooled trail AND restore full ribbon opacity. (M6 fix: resetting
+      // only the fade let the previous shot's stale buffer re-appear in READY /
+      // after the FLY-BACK re-tee once fade returned to 1.)
+      trailBuffer.reset();
       stage.clearTrail();
     },
-    // M4.5 interim arc preview (M6's drone follow supersedes): FLIGHT enter arms the
-    // eased re-aim from the solved launch plan; READY cuts straight back to the tee.
+    // M6 flight camera. FLIGHT enter arms the drone chase (default) and, in the
+    // arc debug view only, the M4.5 eased re-aim from the solved launch plan —
+    // the rig no-ops whichever call does not own this session.
+    armCameraFollow: (): void => {
+      cameraRig.armFollow();
+    },
     previewShot: (plan): void => {
       cameraRig.previewArc(plan);
     },
+    // FLY-BACK enter: starts the drone ease home. Returns false in the arc debug
+    // view (no fly-back; FLY-BACK hands straight to READY, whose cut is the M4.5 cut).
+    startCameraFlyBack: (): boolean => cameraRig.beginCameraFlyBack(),
+    // FLY-BACK: true while the resting ball (plus its blob disc) overlaps the frustum;
+    // the ball is re-teed once this reads false.
+    isBallInFrame: (): boolean => cameraRig.ballInFrame,
     cutCameraToTee: (): void => {
       cameraRig.cutToTee();
     },
@@ -251,7 +290,8 @@ function boot(): void {
   impact = createImpactState(ctx, { flight: () => flight, result: () => result, ready: () => ready });
   flight = createFlightState(ctx, { roll: () => roll, ready: () => ready });
   roll = createRollState(ctx, { result: () => result, ready: () => ready });
-  result = createResultState(ctx, { ready: () => ready });
+  result = createResultState(ctx, { flyBack: () => flyBack, ready: () => ready });
+  flyBack = createFlyBackState(ctx, { ready: () => ready });
 
   let current: GameState = ready;
   const transition = (next: GameState | null): void => {
@@ -277,8 +317,10 @@ function boot(): void {
     // Re-read DPR on every resize: moving the window to another display can change it.
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, MAX_PIXEL_RATIO));
     renderer.setSize(width, height, false); // CSS already pins the canvas to the viewport
-    // M4.5: also retargets an active arc preview so a portrait/landscape resize still fits.
-    cameraRig.setAspect(width / height);
+    // M6: updates the aspect (retargets an active arc framing; the drone chase is
+    // world-space so it simply keeps flying) and the viewport height used by the
+    // ball minimum-apparent-size maths.
+    cameraRig.setViewport(width, height);
     stage.setViewport(width, height); // trail ribbon keeps a constant CSS-pixel width
   };
 
@@ -309,8 +351,11 @@ function boot(): void {
       peak: requireElement<HTMLElement>('debug-peak'),
       side: requireElement<HTMLElement>('debug-x'),
       camFov: requireElement<HTMLElement>('debug-cam-fov'),
+      camDist: requireElement<HTMLElement>('debug-cam-dist'),
       camAz: requireElement<HTMLElement>('debug-cam-az'),
       camEl: requireElement<HTMLElement>('debug-cam-el'),
+      fog: requireElement<HTMLElement>('debug-fog'),
+      ballScale: requireElement<HTMLElement>('debug-ball-scale'),
     };
   }
   let debugWindowSeconds = 0;
@@ -362,7 +407,8 @@ function boot(): void {
   // --- Render loop --------------------------------------------------------
   // Allocation-free hot path: numbers only, plus the timer-bar transform writes,
   // counter textContent writes on integer change, and debug textContent writes
-  // at most twice per second while the overlay is on.
+  // (the camera probe every frame + the rest at most twice per second) while the
+  // debug overlay is on.
   const frame = (nowMs: number): void => {
     let frameSeconds = (nowMs - lastTimeMs) / 1000;
     lastTimeMs = nowMs;
@@ -373,7 +419,8 @@ function boot(): void {
     const dt = frameSeconds > MAX_DELTA_SECONDS ? MAX_DELTA_SECONDS : frameSeconds;
 
     // 1. State logic (may transition: SWING expiry → IMPACT → FLIGHT/RESULT at
-    //    contact, landing → ROLL, stop → RESULT, hold elapsed → READY).
+    //    contact, landing → ROLL, stop → RESULT, hold elapsed → FLY-BACK, fly-back
+    //    landed → READY).
     transition(current.update(dt));
 
     // 2. Sync the 3D aiming rig from the crosshair logic state (M4.5: round impact
@@ -395,18 +442,41 @@ function boot(): void {
       ui.setSteering(0, 0);
     }
 
-    // M4.5: advance the eased tee → arc camera transition (no-op unless one is running).
-    cameraRig.update(dt);
+    // 5. Camera (M6): advance the rig — drone chase / fly-back / arc debug ease — with
+    //    the live ball position, then push its fog blend and ball apparent scale into
+    //    the stage. Allocation-free.
+    cameraRig.update(dt, sim.x, sim.y, sim.z);
+    stage.setFog(cameraRig.fogNear, cameraRig.fogFar);
+    stage.setBallScale(cameraRig.ballScale);
     stage.update(dt, camera);
     renderer.render(stage.scene, camera);
 
-    // 5. Timer bar anchor: projected from the ball's world position once the
+    // 6. Timer bar anchor: projected from the ball's world position once the
     //    camera matrices are current (after render). One compositor transform.
     if (steering) {
       ui.placeTimerBar(camera, ballCentreY, viewportWidth, viewportHeight);
     }
 
     if (debugReadout !== null) {
+      // M6 camera probe, refreshed EVERY rendered frame (debug HUD only — a few short
+      // strings per frame; the rest of the HUD stays at DEBUG_SAMPLE_SECONDS). Keeps the
+      // drone-chase delay / convergence / fog blend / fly-back assertable frame by frame
+      // from the DOM: fov in degrees; d = camera → ball distance; azimuth 0° = straight
+      // downrange (−Z), + = right (+X); elevation 0° = horizontal, + = up; fog near/far;
+      // ball min-apparent-size scale. Read from the live camera after render.
+      camera.getWorldDirection(debugCamDir);
+      const cdx = sim.x - camera.position.x;
+      const cdy = sim.y - camera.position.y;
+      const cdz = sim.z - camera.position.z;
+      debugReadout.camFov.textContent = `${camera.fov.toFixed(1)}°`;
+      debugReadout.camDist.textContent = `${Math.sqrt(cdx * cdx + cdy * cdy + cdz * cdz).toFixed(2)} m`;
+      debugReadout.camAz.textContent = formatSignedDeg(Math.atan2(debugCamDir.x, -debugCamDir.z) * RAD_TO_DEG);
+      debugReadout.camEl.textContent = formatSignedDeg(
+        Math.asin(Math.max(-1, Math.min(1, debugCamDir.y))) * RAD_TO_DEG,
+      );
+      debugReadout.fog.textContent = `${cameraRig.fogNear.toFixed(2)} / ${cameraRig.fogFar.toFixed(1)} m`;
+      debugReadout.ballScale.textContent = `×${cameraRig.ballScale.toFixed(2)}`;
+
       debugWindowSeconds += frameSeconds;
       debugWindowFrames += 1;
       if (debugWindowSeconds >= DEBUG_SAMPLE_SECONDS) {
@@ -419,7 +489,7 @@ function boot(): void {
         debugReadout.radius.textContent = `${(crosshair.radius * 100).toFixed(1)}%`;
         debugReadout.start.textContent = `${formatSigned(ctx.startX)}, ${formatSigned(ctx.startY)}`;
 
-        // Current phase: READY / SWING / IMPACT / FLIGHT / ROLL / RESULT.
+        // Current phase: READY / SWING / IMPACT / FLIGHT / ROLL / RESULT / FLY-BACK.
         debugReadout.phase.textContent = current.name;
         debugReadout.timer.textContent = current === swing ? `${crosshair.remainingSeconds.toFixed(2)}s` : '--';
 
@@ -428,16 +498,6 @@ function boot(): void {
         debugReadout.dist.textContent = `${sim.distanceM.toFixed(2)} m`;
         debugReadout.peak.textContent = `${sim.apexM.toFixed(2)} m`;
         debugReadout.side.textContent = `${sim.lateralM < 0 ? '-' : '+'}${Math.abs(sim.lateralM).toFixed(2)} m`;
-
-        // Live camera lens + aim (M4.5 arc preview, assertable headlessly): fov in
-        // degrees; azimuth 0° = straight downrange (−Z), + = right (+X); elevation
-        // 0° = horizontal, + = up. Read from the actual camera every debug tick.
-        camera.getWorldDirection(debugCamDir);
-        debugReadout.camFov.textContent = `${camera.fov.toFixed(1)}°`;
-        debugReadout.camAz.textContent = formatSignedDeg(Math.atan2(debugCamDir.x, -debugCamDir.z) * RAD_TO_DEG);
-        debugReadout.camEl.textContent = formatSignedDeg(
-          Math.asin(Math.max(-1, Math.min(1, debugCamDir.y))) * RAD_TO_DEG,
-        );
 
         const outcome = ctx.outcome;
         if (outcome !== null) {

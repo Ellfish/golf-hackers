@@ -599,16 +599,26 @@ function assertMatchesFraming(camera: THREE.PerspectiveCamera, f: ArcFraming, la
   assert.deepEqual([camera.position.x, camera.position.y, camera.position.z], [pos[0], pos[1], pos[2]], `${label}: position fixed`);
 }
 
+/** Teed ball centre — passed to rig.update in these arc-view tests (the arc path ignores it). */
+const TEE_BALL_Y = config.scene.tee.heightM - config.scene.tee.seatDepthM + config.scene.ball.radiusM;
+/** Viewport pixel sizes used for setViewport (aspect = w / h). */
+const DESKTOP_PX = [1280, 800] as const;
+const PORTRAIT_PX = [390, 844] as const;
+
 test('rig: eased tee → arc transition, exact hold, instant READY cut back to the tee framing', () => {
   const aspect = ASPECT_DESKTOP;
-  const rig = createCameraRig(aspect);
+  // M6: the arc view is opt-in — the rig is created with arcView = true (camera.arcPreview.enabled
+  // or ?arc=1); the default drone rig never takes this path (tests/camera.test.ts).
+  const rig = createCameraRig(aspect, true);
   const camera = rig.camera;
   const perfect = solveLaunch(classifyOutcome(0, 0), 0, NO_DRAW_RNG);
   const expected = computeArcFraming(perfect, CAM_POS, aspect)!;
 
-  // Boot: tee framing.
+  // Boot: tee framing + tee fog.
   assertTeeFraming(camera, aspect, 'boot');
-  rig.update(0.1); // idle on the tee: nothing moves
+  assert.equal(rig.fogNear, config.scene.fog.nearM, 'arc view: tee fog near');
+  assert.equal(rig.fogFar, config.scene.fog.farM, 'arc view: tee fog far');
+  rig.update(0.1, 0, TEE_BALL_Y, 0); // idle on the tee: nothing moves
   assertTeeFraming(camera, aspect, 'tee idle');
 
   // FLIGHT enter arms the transition: the camera has not jumped yet (eased from the tee framing).
@@ -617,7 +627,7 @@ test('rig: eased tee → arc transition, exact hold, instant READY cut back to t
   assert.ok(expected.fovDeg > config.camera.initial.fov, 'PERFECT widens the lens a little');
 
   // Half-way: in between (inOutCubic at t = 0.5 is exactly 0.5), still at the tee position.
-  rig.update(ARC.transitionMs / 2000);
+  rig.update(ARC.transitionMs / 2000, 0, TEE_BALL_Y, 0);
   assert.ok(Math.abs(camera.fov - (config.camera.initial.fov + (expected.fovDeg - config.camera.initial.fov) * 0.5)) < 1e-9, 'half-way fov');
   const halfDir = camera.getWorldDirection(new THREE.Vector3());
   const halfEl = (Math.asin(halfDir.y) * 180) / Math.PI;
@@ -627,30 +637,33 @@ test('rig: eased tee → arc transition, exact hold, instant READY cut back to t
   close(camera.position.z, CAM_POS[2], 1e-12);
 
   // A quarter of the way: eased is slow at the start (inOutCubic(0.1) = 0.004), so barely moved yet.
-  const rig2 = createCameraRig(aspect);
+  const rig2 = createCameraRig(aspect, true);
   rig2.previewArc(perfect);
-  rig2.update(ARC.transitionMs * 0.1 / 1000);
+  rig2.update(ARC.transitionMs * 0.1 / 1000, 0, TEE_BALL_Y, 0);
   const easedEarly = (rig2.camera.fov - config.camera.initial.fov) / (expected.fovDeg - config.camera.initial.fov);
   assert.ok(easedEarly > 0 && easedEarly < 0.02, `ease-in at 10% progress (eased ${easedEarly.toFixed(4)})`);
 
   // Finish: lands exactly on the computed framing and then holds static for the rest of the shot.
-  rig.update(ARC.transitionMs / 2000);
+  rig.update(ARC.transitionMs / 2000, 0, TEE_BALL_Y, 0);
   assertMatchesFraming(camera, expected, 'arc settled');
   const quatAfter = camera.quaternion.clone();
   const fovAfter = camera.fov;
-  for (let i = 0; i < 30; i += 1) rig.update(1 / 60); // FLIGHT / ROLL / RESULT frames
+  // FLIGHT / ROLL / RESULT frames: static camera AND tee fog throughout (white trail on black void).
+  for (let i = 0; i < 30; i += 1) rig.update(1 / 60, 0, TEE_BALL_Y, 0);
   assert.equal(camera.fov, fovAfter, 'static during the shot');
   assert.equal(quatGap(camera.quaternion, quatAfter), 0, 'static orientation during the shot');
+  assert.equal(rig.fogNear, config.scene.fog.nearM, 'arc view: fog stays at the tee near value');
+  assert.equal(rig.fogFar, config.scene.fog.farM, 'arc view: fog stays at the tee far value');
 
   // READY: instant cut back to the tee framing (exact, no residual).
   rig.cutToTee();
   assertTeeFraming(camera, aspect, 'READY cut');
-  rig.update(0.1);
+  rig.update(0.1, 0, TEE_BALL_Y, 0);
   assertTeeFraming(camera, aspect, 'tee after cut');
 
   // R abort mid-transition: cut from a half-finished ease also restores the tee framing exactly.
   rig.previewArc(perfect);
-  rig.update(ARC.transitionMs / 3000);
+  rig.update(ARC.transitionMs / 3000, 0, TEE_BALL_Y, 0);
   assert.ok(camera.fov !== config.camera.initial.fov);
   rig.cutToTee();
   assertTeeFraming(camera, aspect, 'abort cut');
@@ -659,14 +672,14 @@ test('rig: eased tee → arc transition, exact hold, instant READY cut back to t
   const hook = solveLaunch(classifyOutcome(-0.75, 0), -0.75, NOISE_RNG);
   const hookExpected = computeArcFraming(hook, CAM_POS, aspect)!;
   rig.previewArc(hook);
-  rig.update(ARC.transitionMs / 1000);
+  rig.update(ARC.transitionMs / 1000, 0, TEE_BALL_Y, 0);
   assertMatchesFraming(camera, hookExpected, 'second shot');
   rig.cutToTee();
 });
 
-test('rig: MISS never re-aims; disabled leaves the camera on the tee; transitionMs 0 snaps', () => {
+test('rig: MISS never re-aims; arc view off ⇒ previewArc is a no-op; transitionMs 0 snaps', () => {
   const aspect = ASPECT_DESKTOP;
-  const rig = createCameraRig(aspect);
+  const rig = createCameraRig(aspect, true);
   const camera = rig.camera;
   const miss = solveLaunch(classifyOutcome(0, 0.96), 0, NO_DRAW_RNG);
   const perfect = solveLaunch(classifyOutcome(0, 0), 0, NO_DRAW_RNG);
@@ -674,17 +687,17 @@ test('rig: MISS never re-aims; disabled leaves the camera on the tee; transition
 
   // MISS: previewArc is a no-op for the whole shot.
   rig.previewArc(miss);
-  for (let i = 0; i < 20; i += 1) rig.update(1 / 60);
+  for (let i = 0; i < 20; i += 1) rig.update(1 / 60, 0, TEE_BALL_Y, 0);
   assertTeeFraming(camera, aspect, 'MISS');
 
-  // Disabled: the old M4 static camera for a flying shot too.
-  withArcConfig({ enabled: false }, () => {
-    rig.previewArc(perfect);
-    for (let i = 0; i < 20; i += 1) rig.update(1 / 60);
-    assertTeeFraming(camera, aspect, 'disabled');
-  });
+  // Arc view off (the M6 default, drone follow): previewArc is a no-op — the camera stays
+  // on the tee here (the drone chase is armed by armFollow, covered in tests/camera.test.ts).
+  const droneRig = createCameraRig(aspect, false);
+  droneRig.previewArc(perfect);
+  for (let i = 0; i < 20; i += 1) droneRig.update(1 / 60, 0, TEE_BALL_Y, 0);
+  assertTeeFraming(droneRig.camera, aspect, 'arc view off');
 
-  // Enabled again: works. transitionMs = 0 snaps immediately at previewArc time.
+  // transitionMs = 0 snaps immediately at previewArc time.
   withArcConfig({ transitionMs: 0 }, () => {
     rig.previewArc(perfect);
     assertMatchesFraming(camera, expected, 'instant snap');
@@ -695,16 +708,17 @@ test('rig: MISS never re-aims; disabled leaves the camera on the tee; transition
 
 test('rig: resize mid-flight retargets the arc framing (landscape → portrait slice)', () => {
   const slice = solveLaunch(classifyOutcome(0.87, 0), 0.87, NOISE_RNG);
-  const rig = createCameraRig(ASPECT_DESKTOP);
+  const rig = createCameraRig(ASPECT_DESKTOP, true);
   const camera = rig.camera;
+  rig.setViewport(DESKTOP_PX[0], DESKTOP_PX[1]);
 
   rig.previewArc(slice);
-  rig.update(ARC.transitionMs / 1000);
+  rig.update(ARC.transitionMs / 1000, 0, TEE_BALL_Y, 0);
   const landscape = computeArcFraming(slice, CAM_POS, ASPECT_DESKTOP)!;
   assertMatchesFraming(camera, landscape, 'landscape arc');
 
   // Rotate / resize to portrait while the shot is on screen: the target is recomputed for the new aspect.
-  rig.setAspect(ASPECT_PORTRAIT);
+  rig.setViewport(PORTRAIT_PX[0], PORTRAIT_PX[1]);
   const portrait = computeArcFraming(slice, CAM_POS, ASPECT_PORTRAIT)!;
   assert.ok(portrait.fovDeg > landscape.fovDeg + 1, 'portrait target is wider');
   assertMatchesFraming(camera, portrait, 'portrait retarget');
@@ -712,15 +726,15 @@ test('rig: resize mid-flight retargets the arc framing (landscape → portrait s
 
   // Resize mid-transition: the ease keeps its progress and heads for the new-aspect target.
   rig.cutToTee();
-  rig.setAspect(ASPECT_DESKTOP);
+  rig.setViewport(DESKTOP_PX[0], DESKTOP_PX[1]);
   rig.previewArc(slice);
-  rig.update(ARC.transitionMs / 2000);
-  rig.setAspect(ASPECT_PORTRAIT);
-  rig.update(ARC.transitionMs / 1000);
+  rig.update(ARC.transitionMs / 2000, 0, TEE_BALL_Y, 0);
+  rig.setViewport(PORTRAIT_PX[0], PORTRAIT_PX[1]);
+  rig.update(ARC.transitionMs / 1000, 0, TEE_BALL_Y, 0);
   assertMatchesFraming(camera, portrait, 'mid-transition retarget');
 
   // Back on the tee a resize must not move the camera at all (tee framing is aspect-independent).
   rig.cutToTee();
-  rig.setAspect(ASPECT_DESKTOP);
+  rig.setViewport(DESKTOP_PX[0], DESKTOP_PX[1]);
   assertTeeFraming(camera, ASPECT_DESKTOP, 'tee after resize');
 });

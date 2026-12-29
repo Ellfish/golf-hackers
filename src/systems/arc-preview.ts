@@ -8,8 +8,10 @@ import {
 } from './ballistics';
 
 /**
- * M4.5 INTERIM — arc-preview framing math (TEMPORARY; M6's drone follow
- * supersedes and removes this module together with `camera.arcPreview`).
+ * M4.5 arc debug view — arc-framing math (kept as a permanent OPTIONAL analysis
+ * view by user decision: `camera.arcPreview.enabled` — default false since M6 —
+ * or `?arc=1`; the M6 drone follow is the default flight camera and the two
+ * modes are mutually exclusive). See PLAN.md §7 "Arc debug view".
  *
  * Pure TypeScript, NO DOM and NO Three.js imports, so the Node unit tests can
  * import it directly. Given a launch plan, the FIXED tee camera position and the
@@ -17,7 +19,7 @@ import {
  * the predicted flight arc. Nothing here simulates: every point comes from the
  * closed-form helpers in systems/ballistics.ts (same formulas as the solver/sim).
  *
- * --- How the framing is found (once, at FLIGHT enter, only for flying shots) ---
+ * --- How the framing is found (once, at FLIGHT enter, only for flying shots, only in the arc debug view) ---
  *  1. Sample the closed-form trajectory at `camera.arcPreview.sampleCount`
  *     uniform times from `skipFirstSeconds` to the exact landing time (both ends
  *     included), and add the exact apex point. The launch moment is skipped unless

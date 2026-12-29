@@ -263,13 +263,14 @@ test('P with a forced MISS fixture hands off to IMPACT (M5 whiff pass-over runs 
   assert.equal(a.crosshair.substeps, 41, 'forced position applied on the completed substep, after 40 steps + 1');
 });
 
-test('P in READY is an ordinary any-key start; P is ignored in IMPACT / FLIGHT / ROLL / RESULT (only R aborts)', () => {
+test('P in READY is an ordinary any-key start; P is ignored in IMPACT / FLIGHT / ROLL / RESULT / FLY-BACK (only R aborts)', () => {
   const h = makeHarness();
   const ready = fakeState('READY');
   const swing = fakeState('SWING');
   const flight = fakeState('FLIGHT');
   const roll = fakeState('ROLL');
   const result = fakeState('RESULT');
+  const flyBack = fakeState('FLY-BACK');
 
   // READY: any fresh key (P included) starts SWING — so P, P = start + immediate shot.
   const readyState = createReadyState(h.ctx, () => swing);
@@ -280,7 +281,7 @@ test('P in READY is an ordinary any-key start; P is ignored in IMPACT / FLIGHT /
   const impactState = createImpactState(h.ctx, { flight: () => flight, result: () => result, ready: () => ready });
   const flightState = createFlightState(h.ctx, { roll: () => roll, ready: () => ready });
   const rollState = createRollState(h.ctx, { result: () => result, ready: () => ready });
-  const resultState = createResultState(h.ctx, { ready: () => ready });
+  const resultState = createResultState(h.ctx, { flyBack: () => flyBack, ready: () => ready });
   for (const [name, state] of [
     ['IMPACT', impactState],
     ['FLIGHT', flightState],

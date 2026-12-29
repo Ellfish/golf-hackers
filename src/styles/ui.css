@@ -114,10 +114,10 @@
 
 /* --- Clearance for the debug HUD (?debug=1 toggles body.debug-on) ---------- */
 
-/* M4: the HUD is 5 rows (~116 px tall), so push the steering rig clear of it. */
+/* M4/M6: the HUD is 7 rows (~158 px tall), so push the steering rig clear of it. */
 .debug-on .steer-indicator,
 .debug-on .steer-hint {
-  top: calc(max(10px, env(safe-area-inset-top)) + 124px);
+  top: calc(max(10px, env(safe-area-inset-top)) + 166px);
 }
 
 /* ========================================================================
@@ -296,7 +296,7 @@
 /* Narrow screens + debug HUD: the HUD spans most of the width, so drop the label below it. */
 @media (max-width: 640px) {
   .debug-on .shot-label {
-    top: calc(max(10vh, env(safe-area-inset-top) + 46px) + 116px);
+    top: calc(max(10vh, env(safe-area-inset-top) + 46px) + 158px);
   }
 }
 
@@ -386,9 +386,9 @@
   opacity: 0.82;
 }
 
-/* Narrow screens + debug HUD: keep the counters clear of the 5-row HUD. */
+/* Narrow screens + debug HUD: keep the counters clear of the 7-row HUD. */
 @media (max-width: 640px) {
   .debug-on .counters {
-    top: calc(max(10px, env(safe-area-inset-top)) + 132px);
+    top: calc(max(10px, env(safe-area-inset-top)) + 174px);
   }
 }

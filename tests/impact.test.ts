@@ -13,6 +13,7 @@ import { createImpactState } from '../src/states/impact.ts';
 import { createFlightState } from '../src/states/flight.ts';
 import { createRollState } from '../src/states/roll.ts';
 import { createResultState } from '../src/states/result.ts';
+import { createFlyBackState } from '../src/states/flyback.ts';
 import type { GameContext, GameState } from '../src/states/game-state.ts';
 import {
   clubFadeSeconds,
@@ -62,7 +63,12 @@ interface MachineLog {
   resets: { t: number }[];
   aimRig: { t: number; visible: boolean }[];
   marker: { t: number; visible: boolean }[];
+  /** M6: ctx.armCameraFollow() calls (FLIGHT enter, one per flying shot). */
+  follows: { t: number }[];
+  /** ctx.previewShot(plan) calls (FLIGHT enter; the rig ignores them in the default drone mode). */
   previews: { t: number }[];
+  /** ctx.startCameraFlyBack() calls (FLY-BACK enter). */
+  flyBackStarts: { t: number }[];
   counterUpdates: { t: number; distanceM: number; apexM: number }[];
   uiStates: { t: number; state: string }[];
   /** Camera lens FOV after each frame's rig update (mirrors main.ts: state update, then cameraRig.update). */
@@ -81,7 +87,9 @@ function makeMachine(zoneName: string, seed = 20261229) {
     resets: [],
     aimRig: [],
     marker: [],
+    follows: [],
     previews: [],
+    flyBackStarts: [],
     counterUpdates: [],
     uiStates: [],
     camFovs: [],
@@ -93,7 +101,8 @@ function makeMachine(zoneName: string, seed = 20261229) {
   const crosshair = createCrosshair();
   const sim = createBallSim();
   const trail = createTrailBuffer(config.anim.trail.points);
-  const rig = createCameraRig(1280 / 800);
+  // M6: the default drone-follow rig (arcView = false) — same as booting without ?arc=1.
+  const rig = createCameraRig(1280 / 800, false);
 
   const ctx = {
     crosshair,
@@ -153,9 +162,20 @@ function makeMachine(zoneName: string, seed = 20261229) {
     spinBall(): void {},
     freezeTrail(): void {},
     clearTrail(): void {},
+    armCameraFollow(): void {
+      log.follows.push({ t: now });
+      rig.armFollow();
+    },
     previewShot(plan: LaunchParams): void {
       log.previews.push({ t: now });
-      rig.previewArc(plan);
+      rig.previewArc(plan); // no-op in the drone rig (arc debug view only)
+    },
+    startCameraFlyBack(): boolean {
+      log.flyBackStarts.push({ t: now });
+      return rig.beginCameraFlyBack();
+    },
+    isBallInFrame(): boolean {
+      return rig.ballInFrame;
     },
     cutCameraToTee(): void {
       rig.cutToTee();
@@ -167,7 +187,8 @@ function makeMachine(zoneName: string, seed = 20261229) {
   const impact = createImpactState(ctx, { flight: () => flight, result: () => result, ready: () => ready });
   const flight = createFlightState(ctx, { roll: () => roll, ready: () => ready });
   const roll = createRollState(ctx, { result: () => result, ready: () => ready });
-  const result = createResultState(ctx, { ready: () => ready });
+  const flyBack = createFlyBackState(ctx, { ready: () => ready });
+  const result = createResultState(ctx, { flyBack: () => flyBack, ready: () => ready });
 
   let current: GameState = ready;
   const transition = (next: GameState | null): void => {
@@ -185,7 +206,8 @@ function makeMachine(zoneName: string, seed = 20261229) {
   const step = (dt: number): void => {
     now += dt;
     transition(current.update(dt));
-    rig.update(dt); // main.ts: cameraRig.update(dt) right after the state update
+    // main.ts: cameraRig.update(dt, ball position) right after the state update.
+    rig.update(dt, sim.x, sim.y, sim.z);
     log.camFovs.push({ t: now, fov: rig.camera.fov, state: current.name });
   };
   const advance = (seconds: number, dt = DT): void => {
@@ -377,7 +399,7 @@ test('impact geometry: at the marker position the club passes over the ball for 
 // 2. IMPACT state inside the real state machine
 // ---------------------------------------------------------------------------
 
-test('flying shot: IMPACT lasts anim.clubSwingMs; nothing happens before contact; contact flashes, pops the label, launches the ball into FLIGHT and starts the arc camera', () => {
+test('flying shot: IMPACT lasts anim.clubSwingMs; nothing happens before contact; contact flashes, pops the label, launches the ball into FLIGHT and arms the drone chase (tee held)', () => {
   const m = makeMachine('good', 7);
   const swingMs = config.anim.clubSwingMs;
 
@@ -398,7 +420,8 @@ test('flying shot: IMPACT lasts anim.clubSwingMs; nothing happens before contact
   assert.equal(m.log.aimRig.every((e) => e.visible), true, 'rings stay visible through IMPACT (they flash at contact)');
   assert.equal(m.log.labels.length, 0, 'no label at expiry — it pops at contact');
   assert.equal(m.log.flashes.length, 0);
-  assert.equal(m.log.previews.length, 0, 'no arc-preview camera move during IMPACT');
+  assert.equal(m.log.follows.length, 0, 'no drone chase armed during IMPACT');
+  assert.equal(m.log.previews.length, 0, 'no arc camera call during IMPACT');
   assert.equal(m.log.counterUpdates.length, 0);
   assert.equal(m.sim.phase, 'idle');
   assert.equal(m.sim.distanceM, 0);
@@ -417,7 +440,8 @@ test('flying shot: IMPACT lasts anim.clubSwingMs; nothing happens before contact
       assert.equal(m.sim.distanceM, 0);
       assert.equal(m.log.labels.length, 0, 'label has not popped before contact');
       assert.equal(m.log.flashes.length, 0, 'rings have not flashed before contact');
-      assert.equal(m.log.previews.length, 0, 'camera has not started easing before contact');
+      assert.equal(m.log.follows.length, 0, 'drone chase has not been armed before contact');
+      assert.equal(m.log.previews.length, 0, 'camera has not been armed before contact');
       assert.equal(m.log.counterUpdates.length, 0, 'DIST has not started counting before contact');
     }
   }
@@ -442,14 +466,23 @@ test('flying shot: IMPACT lasts anim.clubSwingMs; nothing happens before contact
   assert.ok(sweepAdvances.every((e) => e.dt > 0 && e.dt <= DT + 1e-12), 'no advance exceeds the frame dt');
 
   // Contact instant: rings flash the outcome colour at full strength, the label pops,
-  // FLIGHT.enter launches the ball from the tee and arms the arc camera.
+  // FLIGHT.enter launches the ball from the tee and arms the flight camera (M6: the drone
+  // chase — the arc call is made too but is a no-op in the default drone rig).
   assert.deepEqual(m.last(m.log.flashes), { t: contactT, color: config.ui.labelColors.GOOD });
   assert.deepEqual(m.last(m.log.labels), { t: contactT, label: 'GOOD', color: config.ui.labelColors.GOOD });
-  assert.deepEqual(m.log.previews, [{ t: contactT }], 'arc-preview ease starts exactly once, at FLIGHT enter (= contact)');
+  assert.deepEqual(m.log.follows, [{ t: contactT }], 'drone chase armed exactly once, at FLIGHT enter (= contact)');
+  assert.deepEqual(m.log.previews, [{ t: contactT }], 'arc-view call attempted at FLIGHT enter (= contact)');
   assert.equal(m.sim.phase, 'flight', 'ball is launched at the contact instant (FLIGHT.enter)');
   assert.equal(m.sim.distanceM, 0, 'launch starts from the tee');
   assert.ok(m.ctx.shot !== null && m.ctx.shot.hasFlight === true);
-  assert.ok(m.rig.camera.fov > config.camera.initial.fov, 'the camera ease advances from the contact frame on (FLIGHT has begun)');
+  // M6: the chase HOLDS the tee framing for camera.follow.delaySeconds (0.45 s), so the
+  // camera has not moved yet on the contact frame (unlike the old M4.5 arc ease).
+  assert.equal(m.rig.camera.fov, config.camera.initial.fov, 'tee framing held on the contact frame (follow delay window)');
+  assert.deepEqual(
+    [m.rig.camera.position.x, m.rig.camera.position.y, m.rig.camera.position.z],
+    [config.camera.initial.pos[0], config.camera.initial.pos[1], config.camera.initial.pos[2]],
+    'camera position still exactly on the tee on the contact frame',
+  );
 
   // The first FLIGHT update steps the ball (DIST starts counting now), damps the
   // counters, and keeps advancing the club follow-through + flash decay.
@@ -461,7 +494,7 @@ test('flying shot: IMPACT lasts anim.clubSwingMs; nothing happens before contact
   assert.ok(m.log.clubAdvances.some((e) => Math.abs(e.t - (contactT + DT)) < 1e-12), 'FLIGHT advances the club follow-through/fade');
 });
 
-test('full flying shot loop: club follow-through/fade runs through FLIGHT, one arc camera ease only, clean READY reset', () => {
+test('full flying shot loop: club follow-through/fade runs through FLIGHT, one drone chase + fly-back per shot, clean READY reset', () => {
   const m = makeMachine('perfect', 7);
   m.gesture('key', 'Space');
   m.stepUntil(() => m.name() === 'IMPACT', DT, 1000);
@@ -477,22 +510,36 @@ test('full flying shot loop: club follow-through/fade runs through FLIGHT, one a
   assert.ok(flightAdvances.length >= frames - 1, 'FLIGHT keeps advancing the club every frame');
   assert.ok(flightAdvances.every((e) => Math.abs(e.dt - DT) < 1e-12), 'full frame dt into the follow-through/fade');
 
-  // Finish the shot: FLIGHT → ROLL → RESULT → READY.
+  // Finish the shot: FLIGHT → ROLL → RESULT → FLY-BACK → READY (M6: the full PLAN §4 loop).
   m.stepUntil(() => m.name() === 'READY', DT, 60 * 40);
   assert.equal(m.name(), 'READY');
   const names = m.log.states.map((e) => e.name);
-  for (const expected of ['IMPACT', 'FLIGHT', 'ROLL', 'RESULT', 'READY']) {
+  for (const expected of ['IMPACT', 'FLIGHT', 'ROLL', 'RESULT', 'FLY-BACK', 'READY']) {
     assert.ok(names.includes(expected), `visited ${expected}`);
   }
-  assert.equal(m.log.previews.length, 1, 'exactly one arc-preview ease for the shot');
-  assert.equal(m.log.previews[0]!.t, contactT, 'and it started at contact (FLIGHT enter)');
+  assert.deepEqual(
+    names.slice(names.indexOf('RESULT')),
+    ['RESULT', 'FLY-BACK', 'READY'],
+    'RESULT expiry hands to FLY-BACK, which hands to READY',
+  );
+  assert.equal(m.log.follows.length, 1, 'exactly one drone chase armed for the shot');
+  assert.equal(m.log.follows[0]!.t, contactT, 'and it was armed at contact (FLIGHT enter)');
+  assert.equal(m.log.flyBackStarts.length, 1, 'exactly one fly-back started (FLY-BACK enter)');
+  assert.equal(m.log.previews.length, 1, 'the arc-view call was attempted once (no-op in the drone rig)');
   assert.equal(m.log.labels.length, 1, 'the label popped once (at contact) and persisted');
   assert.ok(m.last(m.log.resets).t > contactT, 'READY clears the impact effects (club hidden, flash cleared)');
   assert.equal(m.last(m.log.aimRig).visible, true, 'rings re-appear at READY');
   assert.ok(m.last(m.log.hiddenLabels).t > contactT, 'label hidden at READY');
   assert.equal(m.sim.phase, 'idle');
   assert.equal(m.sim.distanceM, 0);
-  assert.equal(m.rig.camera.fov, config.camera.initial.fov, 'READY cuts the camera back to the tee framing');
+  assert.equal(m.rig.camera.fov, config.camera.initial.fov, 'READY lands on the tee framing');
+  assert.deepEqual(
+    [m.rig.camera.position.x, m.rig.camera.position.y, m.rig.camera.position.z],
+    [config.camera.initial.pos[0], config.camera.initial.pos[1], config.camera.initial.pos[2]],
+    'camera position exactly back on the tee at READY',
+  );
+  assert.equal(m.rig.fogNear, config.scene.fog.nearM, 'fog back at the tee near value at READY');
+  assert.equal(m.rig.fogFar, config.scene.fog.farM, 'fog back at the tee far value at READY');
 });
 
 test('whiff (MISS): club passes over the ball in IMPACT → RESULT with no flash, no launch, counters 0; the pass-over finishes in RESULT', () => {

@@ -7,22 +7,26 @@ import type { BallSim, LaunchParams } from '../systems/ballistics';
 import type { TrailBuffer } from '../systems/trail';
 
 /**
- * Minimal finite-state machine plumbing (M3, extended in M4; PLAN.md §4).
+ * Minimal finite-state machine plumbing (M3, extended in M4/M5/M6; PLAN.md §4).
  *
- * M4 flow: READY → SWING → FLIGHT → ROLL → RESULT → READY, with two shortcuts:
- *   - MISS (whiff): no flight at all (ball stays on the tee, counters read 0,
- *     label MISS, result hold, reset);
- *   - R (hidden): aborts SWING / IMPACT / FLIGHT / ROLL / RESULT straight to READY.
- * M5 inserts IMPACT between SWING and FLIGHT / RESULT:
- *   READY → SWING → IMPACT → FLIGHT → ROLL → RESULT → READY,
- *                  └─ (MISS) ───────────→ RESULT → READY.
- * IMPACT lasts `anim.clubSwingMs` (the club sweep-in); the ball launches at the
- * contact instant (the IMPACT → FLIGHT handoff, where FLIGHT.enter solves and
- * launches); MISS (whiff) hands off to RESULT at the same instant with no launch.
- * FLY-BACK (drone camera, M6) stays a stub; RESULT hands straight back to READY
- * (instant ball re-tee + counter/label/impact-fx reset; M4.5 interim: the FLIGHT
- * arc-preview re-aim is cut back to the tee framing in READY). RESULT is
- * auto-expire only in M4/M5 — the any-input skip + its double-trigger guard are M7.
+ * M6 flow — the full PLAN §4 loop, no stubs left:
+ *   READY → SWING → IMPACT → FLIGHT → ROLL → RESULT → FLY-BACK → READY
+ *                  └─ (MISS / whiff) ──────────────→ RESULT → FLY-BACK → READY
+ *   - IMPACT lasts `anim.clubSwingMs` (the club sweep-in); the ball launches at
+ *     the contact instant (IMPACT → FLIGHT: FLIGHT.enter solves + launches and
+ *     arms the flight camera); MISS hands off to RESULT at the same instant
+ *     with no launch.
+ *   - FLIGHT → ROLL (landed) → RESULT (ball stopped). RESULT holds
+ *     `anim.resultHoldSeconds` (auto-expire only — any-input skip + its
+ *     double-trigger guard are M7).
+ *   - FLY-BACK (M6, states/flyback.ts): the drone camera + fog ease back to the
+ *     exact tee framing over `camera.flyBack.seconds`, the resting ball is
+ *     re-teed once it leaves the frame, the UI resets; then READY. In the arc
+ *     debug view (camera.arcPreview.enabled / ?arc=1) there is no fly-back
+ *     animation: FLY-BACK hands straight to READY, whose cut is the M4.5
+ *     instant cut back to the tee framing.
+ *   - R (hidden): aborts SWING / IMPACT / FLIGHT / ROLL / RESULT / FLY-BACK
+ *     straight to READY (instant camera cut to the tee framing + clean reset).
  *
  * Transitions are returned by `update` (time-driven) and `onGesture`
  * (event-driven); `null` means "stay". main.ts applies the transition and routes
@@ -33,7 +37,7 @@ import type { TrailBuffer } from '../systems/trail';
 export type GestureKind = 'key' | 'pointer';
 
 /** State names (debug overlay + FSM identity). */
-export type GameStateName = 'READY' | 'SWING' | 'IMPACT' | 'FLIGHT' | 'ROLL' | 'RESULT';
+export type GameStateName = 'READY' | 'SWING' | 'IMPACT' | 'FLIGHT' | 'ROLL' | 'RESULT' | 'FLY-BACK';
 
 /** Shared services + per-swing scratch passed to every state (created once in main.ts). */
 export interface GameContext {
@@ -83,15 +87,36 @@ export interface GameContext {
   spinBall(dt: number, vx: number, vz: number): void;
   /** Starts the trail's post-stop fade-out over `anim.trail.fadeSeconds` (ball stopped → RESULT). */
   freezeTrail(): void;
-  /** Empties the trail and restores full ribbon opacity (launch / READY). */
+  /** Empties the trail buffer and restores full ribbon opacity (launch / READY / FLY-BACK re-tee). */
   clearTrail(): void;
   /**
-   * M4.5 interim arc preview: starts the eased tee → arc camera re-aim for a flying
-   * shot (called once at FLIGHT enter with the solved launch plan; no-op for MISS /
-   * disabled). Superseded by M6's drone follow.
+   * M6: arms the drone chase at FLIGHT enter (called once per flying shot, right
+   * after launch). The camera holds the tee framing for `camera.follow.delaySeconds`
+   * and then chases the ball through FLIGHT / ROLL / RESULT. No-op in the arc debug
+   * view (the two flight cameras are mutually exclusive).
+   */
+  armCameraFollow(): void;
+  /**
+   * M4.5 arc debug view: starts the eased tee → arc camera re-aim for a flying
+   * shot (called once at FLIGHT enter with the solved launch plan). No-op for MISS,
+   * and a no-op in the default drone mode — only active when
+   * `config.camera.arcPreview.enabled` or `?arc=1`.
    */
   previewShot(plan: LaunchParams): void;
-  /** M4.5 interim: instant cut back to the tee framing (READY / R abort). */
+  /**
+   * M6 FLY-BACK: starts the drone camera + fog ease home. Returns true when the
+   * animated fly-back owns the camera (drone mode: runs `camera.flyBack.seconds`);
+   * false in the arc debug view, where there is no fly-back animation and the
+   * FLY-BACK state hands straight to READY (whose cut is the M4.5 instant cut).
+   */
+  startCameraFlyBack(): boolean;
+  /**
+   * True while the resting ball (plus its blob disc) still overlaps the camera
+   * frustum. FLY-BACK reads it to re-tee the ball once it has dropped out of
+   * frame (before the tee comes into view on the way home).
+   */
+  isBallInFrame(): boolean;
+  /** Instant cut back to the tee framing + tee fog (READY / R abort). */
   cutCameraToTee(): void;
   /** Latest classified outcome (null while a swing is in progress); null-safe for the debug overlay. */
   outcome: Outcome | null;

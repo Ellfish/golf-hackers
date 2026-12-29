@@ -33,6 +33,11 @@ import { createTrailView, type TrailView } from './trail';
  *     `anim.impactFlashMs`; while/after the flash decays, `advanceClubSwing`
  *     drives the decay and hides the aim rig once the flash reaches 0. A whiff
  *     never flashes — IMPACT simply hides the aim rig at contact.
+ *
+ * M6 adds two thin hooks driven from main.ts: `setFog(near, far)` (the camera
+ * rig's live tee ↔ flight fog blend) and `setBallScale(scale)` (the ball's
+ * minimum-apparent-size factor, applied to the ball mesh + blob shadow by
+ * view/ball.ts). No new meshes, materials or draw calls.
  */
 
 export interface Stage {
@@ -88,6 +93,18 @@ export interface Stage {
   flashRings(color: string): void;
   /** M5: hides the club and clears any ring flash (READY / R abort). */
   resetImpactFx(): void;
+  /**
+   * M6: sets the scene fog's near / far distance (metres). main.ts writes the
+   * camera rig's live blend every frame: tee fog (0.65 / 2.9 m) → flight fog
+   * while the drone chases → back to tee during FLY-BACK. Two number writes.
+   */
+  setFog(nearM: number, farM: number): void;
+  /**
+   * M6: ball minimum-apparent-size scale (≥ 1): scales the ball mesh + its blob
+   * shadow so the ball never renders smaller than `scene.ball.minApparentPx`
+   * CSS px. No-op when the scale is unchanged.
+   */
+  setBallScale(scale: number): void;
 }
 
 /** Void / fog colour — pure black, matching the M0 clear colour (PLAN.md §3). */
@@ -138,7 +155,9 @@ export function createStage(trailBuffer: TrailBuffer): Stage {
   const scene = new THREE.Scene();
   scene.name = 'tee-stage';
   scene.background = new THREE.Color(VOID_COLOR);
-  scene.fog = new THREE.Fog(VOID_COLOR, config.scene.fog.nearM, config.scene.fog.farM);
+  // M6: tee fog at boot; main.ts drives fog.near / fog.far from the camera rig's tee ↔ flight blend.
+  const fog = new THREE.Fog(VOID_COLOR, config.scene.fog.nearM, config.scene.fog.farM);
+  scene.fog = fog;
   addLights(scene);
 
   const gradientMap = createToonGradientMap(config.scene.light.toonSteps, config.scene.light.toonShadeFloor);
@@ -274,6 +293,15 @@ export function createStage(trailBuffer: TrailBuffer): Stage {
       flashActive = false;
       flashRemaining = 0;
       rings.setFlash(flashColor, 0);
+    },
+
+    setFog: (nearM: number, farM: number): void => {
+      fog.near = nearM;
+      fog.far = farM;
+    },
+
+    setBallScale: (scale: number): void => {
+      ball.setApparentScale(scale);
     },
   };
 }

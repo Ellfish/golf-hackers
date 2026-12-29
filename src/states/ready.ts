@@ -13,9 +13,14 @@ import type { GameContext, GameState } from './game-state';
  * impact effects (`resetImpactFx`: hides the club, cancels any ring flash and
  * restores the rings' normal colours, so an R abort mid-IMPACT or a cut from
  * mid-flash lands clean). The last outcome stays
- * in `ctx.outcome` for the debug overlay (M3 behaviour). M4.5 interim: READY also
- * cuts the camera straight back to the tee framing (`ctx.cutCameraToTee()`),
- * undoing the FLIGHT arc-preview re-aim (M6 replaces this with an animated return).
+ * in `ctx.outcome` for the debug overlay (M3 behaviour).
+ *
+ * M6 camera: READY is the instant-cut guarantee — `ctx.cutCameraToTee()` snaps the
+ * camera AND the fog back to the exact tee framing (whatever state R aborted from:
+ * mid-chase, mid-fly-back or the arc debug view). The animated return home is
+ * FLY-BACK's job (states/flyback.ts); R aborting mid-flight/roll/result skips it
+ * and lands here directly. In the arc debug view FLY-BACK hands straight here, so
+ * this cut IS the M4.5 instant arc → tee cut.
  *
  * Any fresh keydown (arrows and WASD included — open item #12; browser-reserved
  * keys can't be intercepted and are accepted) or primary pointerdown starts a
@@ -46,8 +51,9 @@ export function createReadyState(ctx: GameContext, getSwingState: () => GameStat
       ctx.shot = null;
       ctx.resetBall();
       ctx.clearTrail();
-      // M4.5 INTERIM arc preview (M6's drone follow supersedes): arc → tee is an
-      // INSTANT CUT here (matching the instant re-tee/reset), not an animated return.
+      // M6: the instant-cut guarantee — camera + fog land bit-exactly on the tee
+      // framing (from an R abort mid-chase / mid-fly-back, or after FLY-BACK's
+      // animated landing, or the arc debug view's M4.5 cut).
       ctx.cutCameraToTee();
     },
 

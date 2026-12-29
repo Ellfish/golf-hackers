@@ -316,15 +316,22 @@ export interface UiConfig {
 }
 
 /**
- * M4.5 INTERIM — arc-preview framing (TEMPORARY; M6's drone follow supersedes and
- * removes this block). The static tee camera misses the whole arc (PLAN §10 M4
- * ball-visibility note), so at FLIGHT enter the camera stays at `initial.pos`
- * and re-aims ONCE (eased pan/zoom) at the predicted flight arc: the trail ribbon
- * then reads in frame through FLIGHT → ROLL → RESULT. READY cuts instantly back
- * to the tee framing; MISS never re-aims; SWING is untouched. No per-frame follow.
+ * Arc debug view (M4.5; kept as a permanent optional analysis view by user decision —
+ * PLAN §7 "Arc debug view"). OFF by default since M6: the drone follow
+ * (`camera.follow`) is the default flight camera. When enabled (this flag or `?arc=1`)
+ * the flight camera does exactly the M4.5 behaviour: the camera stays at `initial.pos`
+ * and re-aims ONCE (eased pan/zoom) at the predicted flight arc, so the white trail
+ * reads on the black void through FLIGHT → ROLL → RESULT. Tee fog throughout, instant
+ * cut back to the tee framing at READY; MISS never re-aims; SWING is untouched. The
+ * two flight cameras are mutually exclusive: with this view active the drone chase,
+ * flight fog blend and animated fly-back do not run.
  */
 export interface ArcPreviewConfig {
-  /** Master switch: false = the old M4 static tee camera for the whole shot (no re-aim). */
+  /**
+   * Master switch (default false since M6 — superseded as the DEFAULT flight camera by
+   * the drone follow, not removed): false = drone follow; true = arc debug view.
+   * `?arc=1` forces it on for a session without editing this file.
+   */
   enabled: boolean;
   /** Narrowest vertical FOV the arc framing may use, degrees (never narrower than the tee fov, 34°). */
   fovMinDeg: number;
@@ -369,9 +376,9 @@ export interface CameraConfig {
    * y = scene.tee.heightM − scene.tee.seatDepthM + scene.ball.radiusM.
    */
   initial: { pos: Vec3; lookAt: Vec3; fov: number };
-  /** M4.5 INTERIM arc-preview framing — superseded/removed by M6's drone follow (see ArcPreviewConfig). */
+  /** Arc debug view (M4.5; optional analysis view, default OFF since M6 — see ArcPreviewConfig). */
   arcPreview: ArcPreviewConfig;
-  /** Drone chase while the ball flies (M6). */
+  /** Drone chase while the ball flies (M6 — the default flight camera; mutually exclusive with `arcPreview`). */
   follow: {
     /** Wait this long after impact before the camera starts moving, seconds. */
     delaySeconds: number;
@@ -444,12 +451,23 @@ export interface PhysicsConfig {
 
 /** Look of the 3D stage: fog, toon lighting, field, ball, tee, blob shadow (PLAN.md §3, §13). */
 export interface SceneConfig {
-  /** Black linear fog that dissolves the field into the void. */
+  /**
+   * Black linear fog that dissolves the field into the void. Two tuning sets
+   * (M6): the tee fog (`nearM`/`farM`, tuned to the ~0.6 m tee framing) and the
+   * flight fog (`flightNearM`/`flightFarM`, tuned to the drone chase's 10 m+ view).
+   * The camera rig blends tee ↔ flight with the chase (opens over the first
+   * second of the chase, closes again during FLY-BACK); the arc debug view keeps
+   * the tee fog for the whole shot.
+   */
   fog: {
-    /** Distance from the camera where fog starts, metres. */
+    /** Tee fog: distance from the camera where the field starts dissolving, metres. */
     nearM: number;
-    /** Distance from the camera where geometry is fully black, metres. */
+    /** Tee fog: distance from the camera where the field is fully black, metres. */
     farM: number;
+    /** Flight fog (M6): fog-near while the drone chases, metres. Keep well inside `camera.farM`. */
+    flightNearM: number;
+    /** Flight fog (M6): fog-far while the drone chases, metres (the horizon dissolves to black here; ≤ `camera.farM`). */
+    flightFarM: number;
   };
   /** Toon lighting rig: hemisphere fill + one key light. No shadow maps (PLAN.md §3). */
   light: {
@@ -472,7 +490,12 @@ export interface SceneConfig {
   };
   /** Ground plane: pastel green with mowing stripes (PLAN.md §3, §13). */
   ground: {
-    /** Side length of the square ground plane, metres; fog hides the edges. */
+    /**
+     * Side length of the square ground plane, metres; fog hides the edges.
+     * M6: 300 → 2000 — the flight fog (near 30 / far 190 m) opens the view past
+     * the old ±150 m edge, where a perfect 185 m shot would land on visible void.
+     * Still a 2-triangle plane with the repeating stripe texture (repeat scales with sizeM).
+     */
     sizeM: number;
     /** Width of one mowing stripe, metres. */
     stripeWidthM: number;
@@ -495,6 +518,15 @@ export interface SceneConfig {
     dimpleColumns: number;
     /** Dimple rows from pole to pole. */
     dimpleRows: number;
+    /**
+     * Minimum on-screen diameter of the ball, CSS pixels (M6, PLAN §10 M4 finding: at the
+     * ~10.6 m chase distance the 43 mm ball renders ~3 px — thinner than its 6 px trail).
+     * The camera rig computes `scale = max(1, minApparentPx / apparentDiameterPx)` every
+     * frame and the ball view applies it to the ball mesh and its blob shadow; 1 at the
+     * tee framing (~96 px at 800 px viewport height) and back to 1 as the camera returns.
+     * Applies in both the drone chase and the arc debug view. 0 disables the floor.
+     */
+    minApparentPx: number;
   };
   /** The tee the ball sits on. */
   tee: {
@@ -734,7 +766,7 @@ export const config: GameConfig = {
       pitchDeg: 8, // chosen default: slight forward pitch as it goes
       easing: 'outCubic', // chosen default: 1−(1−t)³ — fast at contact, gently decelerating
     },
-    fadeMs: 220, // chosen default: smoothstep fade over 220 ms from contact — gone before the 250 ms arc-preview camera ease finishes, so it never lingers in the arc framing
+    fadeMs: 220, // chosen default: smoothstep fade over 220 ms from contact — gone well before the 0.45 s drone chase delay / 250 ms arc-debug ease ends, so it never lingers in a flight framing
   },
 
   input: {
@@ -755,11 +787,13 @@ export const config: GameConfig = {
       lookAt: [0, 0.0475, 0], // ball centre = tee.heightM − tee.seatDepthM + ball.radiusM
       fov: 34,
     },
-    // M4.5 INTERIM arc preview (TEMPORARY — M6's drone follow supersedes/removes this block).
-    // On FLIGHT enter the camera keeps `initial.pos` and eases once to the framing that fits
-    // the predicted closed-form arc; READY cuts back to the tee framing. MISS never re-aims.
+    // Arc debug view (M4.5; kept as an optional analysis view — PLAN §7 "Arc debug view").
+    // OFF by default since M6: the drone follow above is the default flight camera. When
+    // enabled (this flag or `?arc=1`) the camera keeps `initial.pos` and eases once to the
+    // framing that fits the predicted closed-form arc, with tee fog, cut back to the tee at
+    // READY; the drone chase does not run in that mode. MISS never re-aims in either mode.
     arcPreview: {
-      enabled: true, // M4.5 chosen default: on — the static tee framing hides the whole arc (PLAN §10 M4 note)
+      enabled: false, // M6 changed value: true → false — superseded as the DEFAULT flight camera by the drone follow (still available as the arc debug view: set true or add ?arc=1)
       fovMinDeg: 34, // M4.5 chosen default: the tee fov — short arcs (top, chunk, shank) stay at 34° and only re-aim
       fovMaxDeg: 60, // M4.5 chosen default: cap; widest real fixture on a 390×844 portrait viewport needs ≈48° (hook), desktop ≈46–52° (high-face)
       marginPct: 12, // M4.5 chosen default: arc fills ≤ ~89% of each frame half-size — headroom for the roll-out past the landing point and UI overlays
@@ -775,6 +809,9 @@ export const config: GameConfig = {
       lookStiffness: 4.5, // PLAN default (§7)
       flightFov: 55, // PLAN default (§7)
     },
+    // M6 FLY-BACK: after RESULT, position + lookAt + FOV + fog ease back to the exact tee
+    // framing / tee fog (inOutCubic, bit-exact landing), then READY. In the arc debug view
+    // the fly-back is skipped: READY's instant cut is the M4.5 handoff.
     flyBack: {
       seconds: 1.5, // PLAN default (§7: ~1.5 s)
       easing: 'inOutCubic', // PLAN default (§9)
@@ -835,8 +872,13 @@ export const config: GameConfig = {
 
   scene: {
     fog: {
-      nearM: 0.65, // chosen default: field starts dissolving just behind the ball's base
-      farM: 2.9, // chosen default: fully black in the upper field, well before the horizon
+      nearM: 0.65, // chosen default: field starts dissolving just behind the ball's base (tee framing; arc debug view keeps this for the whole shot)
+      farM: 2.9, // chosen default: fully black in the upper field, well before the horizon (tee framing)
+      // M6 flight fog (new keys; PLAN §10 M6 fog note — the tee fog renders the whole world black once the
+      // drone camera leaves the tee). Tuned by screenshot at the chase view (+3.5 m up, 10 m behind the ball,
+      // 55° lens): the field reads clearly around the ball and dissolves to black toward the horizon.
+      flightNearM: 30, // M6 chosen default (starting guess 40): full-colour turf out to ~30 m from the drone camera
+      flightFarM: 190, // M6 chosen default (starting guess 250): fully black at ~190 m — horizon dissolves well inside camera.farM (300)
     },
     light: {
       toonSteps: 3, // chosen default: dark / mid / lit bands
@@ -849,7 +891,7 @@ export const config: GameConfig = {
       sunPosition: [1.4, 2.2, 1.5], // chosen default: upper right, slightly in front of the ball
     },
     ground: {
-      sizeM: 300, // chosen default: edges are far beyond fog-far in every direction
+      sizeM: 2000, // M6 changed value: 300 → 2000 — the flight fog opens the view past the old ±150 m edge; ±1000 m keeps every shot (perfect ≈ 185 m) on turf. Still 2 triangles; texture repeat scales with sizeM
       stripeWidthM: 0.12, // chosen default: chunky cartoon stripes from foreground to mid-field
       stripeAngleDeg: 0, // chosen default: stripes run straight downrange
       stripeColorA: '#a3e4a1', // chosen default: pastel green A
@@ -861,6 +903,7 @@ export const config: GameConfig = {
       dimpleStrength: 0.16, // chosen default: cartoon-subtle grey dimples
       dimpleColumns: 14, // chosen default: dimples around the equator
       dimpleRows: 8, // chosen default: dimple rows pole to pole
+      minApparentPx: 9, // M6: minimum ball diameter on screen, CSS px — ≥ 1.5× the 6 px trail width, so the ball never reads thinner than its own trail at the ~10.6 m chase distance
     },
     tee: {
       heightM: 0.03, // chosen default: chunky cartoon tee, ~1.4 ball radii tall

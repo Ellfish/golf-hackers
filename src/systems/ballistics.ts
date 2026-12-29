@@ -523,13 +523,14 @@ export function createBallSim(): BallSim {
 }
 
 // ---------------------------------------------------------------------------
-// Closed-form flight helpers (M4.5 interim arc preview; pure, DOM-free)
+// Closed-form flight helpers (M4.5 arc debug view; pure, DOM-free)
 // ---------------------------------------------------------------------------
-// The M4.5 arc-preview framing needs the trajectory BEFORE it is simulated, so
+// The arc debug view's framing needs the trajectory BEFORE it is simulated, so
 // these evaluate the same constant-acceleration flight the fixed-substep sim
 // integrates (launch from the tee centre, lateral acceleration perpendicular to
-// the start azimuth, gravity down) in closed form. Shared by the future M6
-// drone camera too if it wants an early aim; M4.5's preview is their only user.
+// the start azimuth, gravity down) in closed form. Used by systems/arc-preview.ts
+// and covered by the ballistics / arc-preview unit tests. (M6's drone follow
+// chases the live simulated ball instead.)
 
 /** A point on the closed-form flight path: time since launch + world position, metres. */
 export interface FlightPoint {

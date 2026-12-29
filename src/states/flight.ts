@@ -19,13 +19,18 @@ import type { GameContext, GameState, GestureKind } from './game-state';
  *   + radius the state hands off to ROLL. (A 'none' roll class lands already
  *   stopped; ROLL then freezes the trail and moves straight on to RESULT.)
  *
- * Camera: M4 kept it static (the trail, blob shadow and counters carried the
- * flight); M4.5 INTERIM adds `ctx.previewShot(shot)` here — one eased re-aim
- * from the fixed tee position to frame the predicted arc, static for the rest of
- * the shot. Because FLIGHT is entered at contact, the ease starts at contact:
- * the camera stays on the tee framing through SWING and IMPACT (where the
- * close-up club reads) and only moves once FLIGHT begins. M6's drone follow
- * supersedes it. R aborts to READY at any point.
+ * Camera (M6): FLIGHT enter arms the session's flight camera —
+ *   - default: `ctx.armCameraFollow()` arms the drone chase. The camera HOLDS
+ *     the tee framing for `camera.follow.delaySeconds` (0.45 s) and only then
+ *     starts the damped chase (see systems/camera.ts), so the contact flash,
+ *     the club follow-through and the launch are all watched from the tee;
+ *   - the M4.5 arc debug view (only when `camera.arcPreview.enabled` / `?arc=1`)
+ *     is armed by `ctx.previewShot(shot)`: one eased re-aim from the fixed tee
+ *     position to frame the predicted arc.
+ * The two calls are mutually exclusive inside the rig (each is a no-op in the
+ * other mode). Because FLIGHT is entered at contact, neither camera moves
+ * during SWING / IMPACT (where the close-up club reads). R aborts to READY at
+ * any point.
  */
 export interface FlightNext {
   roll(): GameState;
@@ -53,10 +58,12 @@ export function createFlightState(ctx: GameContext, next: FlightNext): GameState
       ctx.clearTrail();
       ctx.sim.launch(shot, ctx.trail);
 
-      // M4.5 INTERIM arc preview (M6's drone follow supersedes): re-aim the camera
-      // once at the predicted arc so the whole ribbon reads in frame. No-op for
-      // MISS (never reaches FLIGHT) / disabled; the eased transition runs on the
-      // render loop in main.ts (cameraRig.update).
+      // M6 flight camera. Default: arm the drone chase — tee framing held for
+      // camera.follow.delaySeconds, then the damped chase runs through FLIGHT /
+      // ROLL / RESULT (driven by cameraRig.update in main.ts). Arc debug view
+      // (camera.arcPreview.enabled / ?arc=1): previewShot arms the M4.5 eased
+      // re-aim instead. The rig no-ops whichever call does not own the session.
+      ctx.armCameraFollow();
       ctx.previewShot(shot);
 
       ctx.ui.resetCounters();

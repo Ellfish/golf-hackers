@@ -33,8 +33,10 @@ import type { GameContext, GameState, GestureKind } from './game-state';
  *       FLIGHT advances the sweep), the shot label pops (`showOutcome` — the
  *       CSS pop uses `anim.labelPopMs`), and the state hands off to FLIGHT,
  *       whose enter() runs the launch solver + `sim.launch` AT THIS INSTANT
- *       (ball launches at contact) and starts the M4.5 arc-preview camera ease
- *       (so the camera only moves once FLIGHT begins, never during IMPACT);
+ *       (ball launches at contact) and arms the flight camera — the M6 drone
+ *       follow (which holds the tee framing for `camera.follow.delaySeconds`
+ *       first) or, in the arc debug view, the M4.5 eased re-aim (so the camera
+ *       only moves once FLIGHT begins, never during IMPACT);
  *     - MISS (whiff): no flash, no launch — the rings are hidden and the state
  *       goes straight to RESULT with the MISS label popping at the pass-over
  *       instant (the club's own follow-through + fade keep running in RESULT

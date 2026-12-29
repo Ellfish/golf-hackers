@@ -10,7 +10,14 @@ import { config } from '../config';
  * The ball material has `fog: false` (PLAN §10 M4): the close-up tee fog would
  * otherwise blacken the ball as soon as it leaves the ~3 m bubble — with fog
  * off it reads as a bright object crossing the black void (the ground keeps its
- * fog; M6 retunes fog for the drone camera).
+ * fog; M6 adds a flight fog for the drone camera / arc debug view).
+ *
+ * M6 minimum apparent size (PLAN §10 M4 finding): `setApparentScale(scale)`
+ * scales the ball mesh and the blob shadow together so the ball never renders
+ * smaller than `scene.ball.minApparentPx` CSS pixels (the camera rig computes
+ * the factor every frame from distance + FOV + viewport height; 1 at the tee).
+ * Scaling the ball mesh scales the sphere about its own centre, so the ball's
+ * world position is untouched.
  */
 
 /** Dimple texture canvas size, px (2:1, matching SphereGeometry's UV layout). */
@@ -54,6 +61,11 @@ export interface BallView {
    * (vx, vz) for `dt` seconds at speed / radius (cheap rolling-ball cue).
    */
   spin(dt: number, vx: number, vz: number): void;
+  /**
+   * M6 minimum apparent size: uniform scale factor applied to the ball mesh and
+   * the blob shadow (≥ 1; 1 at the tee framing). Cheap: writes only on change.
+   */
+  setApparentScale(scale: number): void;
   /** Re-tees the ball at the origin on the tee with no spin and the full blob shadow. */
   reset(): void;
 }
@@ -236,6 +248,14 @@ export function createBall(gradientMap: THREE.Texture): BallView {
   const minScale = shadowCfg.flightMinScale;
   const minOpacity = shadowCfg.flightMinOpacity;
   let lastShadowT = -1; // cached so steady-state poses skip redundant writes
+  let heightScale = 1; // blob scale from the ball's height above ground (M4)
+  let apparentScale = 1; // M6 minimum-apparent-size factor (ball + blob)
+
+  /** Writes the combined scale: ball mesh × apparentScale, blob × heightScale × apparentScale. */
+  const applyScale = (): void => {
+    ball.scale.setScalar(apparentScale);
+    shadow.scale.setScalar(heightScale * apparentScale);
+  };
 
   return {
     root,
@@ -252,9 +272,17 @@ export function createBall(gradientMap: THREE.Texture): BallView {
       const t = Math.min(1, height / fadeHeightM);
       if (t !== lastShadowT) {
         lastShadowT = t;
-        shadow.scale.setScalar(1 + (minScale - 1) * t);
+        heightScale = 1 + (minScale - 1) * t;
+        applyScale();
         shadowMaterial.opacity = shadowCfg.opacity + (minOpacity - shadowCfg.opacity) * t;
       }
+    },
+
+    setApparentScale(scale: number): void {
+      const next = scale > 1 ? scale : 1;
+      if (next === apparentScale) return;
+      apparentScale = next;
+      applyScale();
     },
 
     spin(dt: number, vx: number, vz: number): void {
@@ -269,9 +297,11 @@ export function createBall(gradientMap: THREE.Texture): BallView {
       ball.position.set(0, teeCentreY, 0);
       ball.quaternion.identity();
       shadow.position.set(0, SHADOW_Y_M, 0);
-      shadow.scale.setScalar(1);
       shadowMaterial.opacity = shadowCfg.opacity;
       lastShadowT = 0;
+      heightScale = 1;
+      apparentScale = 1;
+      applyScale();
     },
   };
 }

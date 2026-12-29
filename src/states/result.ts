@@ -2,7 +2,7 @@ import { config } from '../config';
 import type { GameContext, GameState, GestureKind } from './game-state';
 
 /**
- * RESULT state (M4, PLAN.md §4) — the final label + numbers hold, then READY.
+ * RESULT state (M4, PLAN.md §4) — the final label + numbers hold, then FLY-BACK.
  *
  * Reached from ROLL (ball stopped, trail fading out over
  * `anim.trail.fadeSeconds`) or straight from IMPACT on a MISS (whiff: the club
@@ -12,16 +12,19 @@ import type { GameContext, GameState, GestureKind } from './game-state';
  * never animates back down). M5: `update` keeps advancing the club's
  * follow-through + fade (`advanceClubSwing`) — for a MISS the whiff pass-over
  * finishes here; for flying shots it is a no-op once the fade ended in FLIGHT.
+ * M6: the flight camera keeps running through RESULT — the drone chase settles
+ * behind/above the resting ball (or the arc debug view holds its framing).
  *
- * M4 hold is AUTO-EXPIRE ONLY: after `anim.resultHoldSeconds` the state returns
- * to READY (instant ball re-tee, counter/label reset; M4.5 interim: the camera
- * holds the arc-preview framing through RESULT and READY cuts it back to the tee).
- * "Any input skips" + the release/blackout guard that keeps one keypress from
- * both skipping and starting the next swing is M7 — deliberately not here.
- * R (hidden) still aborts straight to READY. Blur/hide pauses; on resume the
- * remaining hold time simply continues.
+ * M6 hold is AUTO-EXPIRE ONLY: after `anim.resultHoldSeconds` the state hands
+ * off to FLY-BACK (camera + fog ease home in drone mode; straight to READY,
+ * which cuts to the tee, in the arc debug view). "Any input skips" + the
+ * release/blackout guard that keeps one keypress from both skipping and
+ * starting the next swing is M7 — deliberately not here. R (hidden) still
+ * aborts straight to READY (instant cut to the tee framing). Blur/hide pauses;
+ * on resume the remaining hold time simply continues.
  */
 export interface ResultNext {
+  flyBack(): GameState;
   ready(): GameState;
 }
 
@@ -45,7 +48,7 @@ export function createResultState(ctx: GameContext, next: ResultNext): GameState
       // Continue damping toward the frozen targets (sim is idle for MISS → zeros).
       ctx.ui.updateCounters(ctx.sim.distanceM, ctx.sim.apexM, dt);
       holdRemaining -= dt;
-      return holdRemaining <= 0 ? next.ready() : null;
+      return holdRemaining <= 0 ? next.flyBack() : null;
     },
 
     onGesture(kind: GestureKind, code: string): GameState | null {
