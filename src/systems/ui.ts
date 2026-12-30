@@ -91,6 +91,14 @@ export interface UiOverlay {
    * Called by the flow layer when the ball drops into the cup.
    */
   showHoled(): void;
+  /**
+   * M9.6 bunker flourish: swaps the shot label's text to `ui.bunkerLabel` in the
+   * sand treatment and replays the soft pop on the word (the same reuse of the
+   * label system as HOLED — same element, same persistence rules through
+   * RESULT → FLY-BACK). Called by the flow layer when the ball comes to rest in
+   * a bunker.
+   */
+  showBunker(): void;
   /** Hides the shot label (READY / next swing start). */
   hideOutcome(): void;
   /** Zeroes the distance + apex counters and writes "0" to both (READY). */
@@ -414,20 +422,29 @@ export function createUiOverlay(): UiOverlay {
     showOutcome: (label: ShotLabel, color: string): void => {
       shotWord.textContent = label;
       shotWord.style.color = color;
-      shotWord.classList.remove('is-holed'); // a fresh shot never inherits the HOLED treatment
+      shotWord.classList.remove('is-holed', 'is-bunker'); // a fresh shot never inherits a flourish treatment
       shotLabel.classList.add('is-visible');
     },
 
     showHoled: (): void => {
       shotWord.textContent = config.ui.holedLabel;
       shotWord.style.color = config.ui.holedColor;
+      shotWord.classList.remove('is-bunker');
       shotWord.classList.add('is-holed'); // gold flourish pop (styles/ui.css)
+      shotLabel.classList.add('is-visible');
+    },
+
+    showBunker: (): void => {
+      shotWord.textContent = config.ui.bunkerLabel;
+      shotWord.style.color = config.ui.bunkerColor;
+      shotWord.classList.remove('is-holed');
+      shotWord.classList.add('is-bunker'); // sand flourish pop (styles/ui.css)
       shotLabel.classList.add('is-visible');
     },
 
     hideOutcome: (): void => {
       shotLabel.classList.remove('is-visible');
-      shotWord.classList.remove('is-holed');
+      shotWord.classList.remove('is-holed', 'is-bunker');
     },
 
     resetCounters: (): void => {

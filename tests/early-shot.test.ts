@@ -108,6 +108,7 @@ function makeHarness(seed = SEED): Harness {
     setMarkerVisible(visible: boolean): void {
       log.marker.push(visible);
     },
+    clearTrail(): void {}, // M9.6: SWING.enter clears any trail remnant (stub: no trail in this harness)
   } as unknown as GameContext;
   const state = createSwingState(ctx, { ready: () => ready, impact: () => impact });
   state.enter();

@@ -294,9 +294,13 @@ export function createTrailView(buffer: TrailBuffer): TrailView {
         const prevB = w > 0 ? (virtual ? keptIdx[keptCount - 1]! : keptIdx[w - 1]!) : bi;
         const prev3 = prevB * 3;
         // next: the next written point. The last kept buffer point flows into the live
-        // head (a smooth tangent); the head's next is itself.
+        // head (a smooth tangent); the head's next is ITSELF (M9.6 fix — it used to point
+        // back at the last kept buffer point, giving the head a zero tangent and the
+        // shader's vertical fallback normal: the last segment twisted and tapered to a
+        // needle at the ball, pumping with the 15 Hz sample clock).
         const nextB = virtual ? bi : w + 1 < keptCount ? keptIdx[w + 1]! : hasHeadNow ? count : bi;
         const nextIsHead = !virtual && nextB === count;
+        const nextIsSelf = virtual;
         const pointAlpha = (virtual ? 1 : tail + (1 - tail) * (w / denom)) * fade;
         const px = virtual ? headX! : points[i3]!;
         const py = virtual ? headY! : points[i3 + 1]!;
@@ -304,9 +308,9 @@ export function createTrailView(buffer: TrailBuffer): TrailView {
         const qx = points[prev3]!;
         const qy = points[prev3 + 1]!;
         const qz = points[prev3 + 2]!;
-        const rx = nextIsHead ? headX! : points[nextB * 3]!;
-        const ry = nextIsHead ? headY! : points[nextB * 3 + 1]!;
-        const rz = nextIsHead ? headZ! : points[nextB * 3 + 2]!;
+        const rx = nextIsHead || nextIsSelf ? headX! : points[nextB * 3]!;
+        const ry = nextIsHead || nextIsSelf ? headY! : points[nextB * 3 + 1]!;
+        const rz = nextIsHead || nextIsSelf ? headZ! : points[nextB * 3 + 2]!;
         for (let s = 0; s < vertsPerPoint; s += 1) {
           const v = w * vertsPerPoint + s;
           const v3 = v * 3;

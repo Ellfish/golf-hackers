@@ -409,6 +409,18 @@
   }
 }
 
+/* M9.6 bunker flourish: when the ball comes to rest in a fairway bunker the
+   label swaps to BUNKER in the sand treatment (systems/ui.ts adds .is-bunker).
+   Same soft pop as HOLED, in a muted sand glow — the ball plugged, not a party.
+   The class is removed by showOutcome (next shot) and hideOutcome (READY). */
+.shot-label__word.is-bunker {
+  animation: holed-pop 760ms cubic-bezier(0.2, 0.8, 0.3, 1) both;
+  text-shadow:
+    0 5px 0 rgba(0, 0, 0, 0.42),
+    0 0 20px rgba(230, 215, 163, 0.55),
+    0 0 40px rgba(230, 215, 163, 0.24);
+}
+
 /* --- Counters (M4): top-right — distance LARGE, apex smaller beneath -------
    Visible during FLIGHT / ROLL / RESULT; hidden in READY / SWING. Numbers are
    whole metres; ui.ts writes textContent only when the integer changes. */

@@ -9,7 +9,7 @@ import { createCrosshair } from './systems/crosshair';
 import { createUiOverlay } from './systems/ui';
 import { createRng, randomSeed } from './systems/rng';
 import { resolveZoneFixture, type ZoneFixture } from './systems/impact-model';
-import { createBallSim } from './systems/ballistics';
+import { createBallSim, inBunker } from './systems/ballistics';
 import { createTrailBuffer } from './systems/trail';
 import { createHoleOut } from './systems/hole-out';
 import { createReadyState } from './states/ready';
@@ -106,6 +106,12 @@ import './styles/debug.css';
  *         the game (it only runs when focused AND visible).
  *       - Debug HUD gains a PXR readout (live renderer pixel ratio, 'fb' after the
  *         fallback fired).
+ *   M9.6: fairway bunkers — the flow-layer BUNKER flourish pops once when the sim ball
+ *       comes to rest inside a configured sand oval (`inBunker(sim.x, sim.z)` — the sim
+ *       itself owns the sand friction + landing plug, systems/ballistics.ts). Trail
+ *       hardening: `stage.setTrailHead(...)` attaches the live-ball virtual head ONLY
+ *       while the sim is flying/rolling (never in READY / SWING / FLY-BACK / hole-out
+ *       drop). The `?debug=1` handle also exposes `sim` + `crosshair` for pixel probes.
  */
 
 // Render-loop constants - NOT tunables (those live in config.ts, config.render).
@@ -237,6 +243,14 @@ function boot(): void {
   const holeOut = createHoleOut();
   /** Display-pose scratch for the drop tween (hot path: never allocated per frame). */
   const holeOutPose = { x: 0, y: 0, z: 0 };
+  /**
+   * M9.6 bunker flourish (flow layer only, same bounded pattern as hole-out): a
+   * one-shot latch, re-armed whenever the sim is flying/rolling. When the simulated
+   * ball comes to rest on sand (pure point-in-ellipse read of the resting x/z, no
+   * sim changes, no state-machine changes) the label swaps to the sand BUNKER
+   * flourish and persists through RESULT → FLY-BACK until READY's hideOutcome clears it.
+   */
+  let bunkerShown = false;
   const cameraRig = createCameraRig(1, arcView);
   const camera = cameraRig.camera;
   const ballCentreY = stage.ball.teeCentreY;
@@ -527,6 +541,17 @@ function boot(): void {
       ui.showHoled();
     }
 
+    // 2b. M9.6 bunker flourish (flow layer only, no sim/state changes): one-shot when
+    //     the simulated ball comes to rest on sand — the resting ground position
+    //     (read-only sim x/z) inside any configured bunker oval. A fresh launch
+    //     re-arms it; READY's hideOutcome clears the label.
+    if (sim.phase === 'flight' || sim.phase === 'roll') {
+      bunkerShown = false; // a new shot is under way: re-arm
+    } else if (!bunkerShown && sim.phase === 'stopped' && !holeOut.active) {
+      bunkerShown = true; // evaluated once per shot
+      if (inBunker(sim.x, sim.z)) ui.showBunker();
+    }
+
     // 3. Sync the 3D aiming rig from the crosshair logic state (M4.5: round impact
     //    marker positioned by x/y only — no tilt, it has no orientation).
     stage.setAim(crosshair.x, crosshair.y);
@@ -558,6 +583,10 @@ function boot(): void {
     cameraRig.update(dt, sim.x, sim.y, sim.z);
     stage.setFog(cameraRig.fogNear, cameraRig.fogFar);
     stage.setBallScale(cameraRig.ballScale);
+    // M9.6 trail hardening: the ribbon's live-ball virtual head is attached ONLY while the
+    // ball is actually flying/rolling (and not while the hole-out drop tween owns the
+    // display pose) — never in READY/SWING/FLY-BACK, where the ball is at the tee.
+    stage.setTrailHead(!holeOut.active && (sim.phase === 'flight' || sim.phase === 'roll'));
     stage.update(dt, camera);
     renderer.render(stage.scene, camera);
 
@@ -634,10 +663,12 @@ function boot(): void {
 
   renderer.setAnimationLoop(frame);
 
-  // ?debug=1 only: a live scene handle for probe scripts (view-graph audits).
-  // Not used by the game; nothing here runs without the debug overlay.
+  // ?debug=1 only: a live scene handle for probe scripts (view-graph audits, M9.6
+  // pixel probes: sim/crosshair let a probe read the live launch vector and resting
+  // point without scraping the 2 Hz debug HUD). Not used by the game; nothing here
+  // runs without the debug overlay.
   if (showDebugOverlay) {
-    (window as unknown as { __gh?: unknown }).__gh = { scene: stage.scene, renderer, camera, stage };
+    (window as unknown as { __gh?: unknown }).__gh = { scene: stage.scene, renderer, camera, stage, sim, crosshair };
   }
 }
 

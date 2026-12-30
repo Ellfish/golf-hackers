@@ -336,6 +336,14 @@ export interface UiConfig {
   holedLabel: string;
   /** M9 HOLED flourish colour (CSS hex, sRGB) — the same gold family as PERFECT. */
   holedColor: string;
+  /**
+   * M9.6 BUNKER flourish label: when the ball comes to rest in a fairway bunker
+   * the shot label's text swaps to this in the sand treatment (same pattern as
+   * HOLED — the same element, persisting through RESULT → FLY-BACK).
+   */
+  bunkerLabel: string;
+  /** M9.6 BUNKER flourish colour (CSS hex, sRGB) — sand, matching scene.bunkers.sandColor. */
+  bunkerColor: string;
   /** Timer bar colours (M3). */
   timerBar: TimerBarUiConfig;
 }
@@ -798,7 +806,80 @@ export interface HoleConfig {
     swayAmpM: number;
     /** Cloth sway frequency, Hz. */
     swayHz: number;
+    /**
+     * M9.6: in-material distance fade toward `scene.sky.color` (replaces the blanket
+     * `fog: false` exemption, which made the flag shout from 100+ m). Full colour while
+     * the camera is within `fadeStartM` of the flag, then mixing to the sky colour out to
+     * `fadeGoneM`, where the flag is essentially invisible — it materialises as the drone
+     * approaches the green.
+     */
+    fadeStartM: number;
+    fadeGoneM: number;
   };
+}
+
+/** One sand bunker oval on the ground plane (+X right, −Z downrange; metres). */
+export interface BunkerOvalConfig {
+  /** Oval centre (x, z), metres. */
+  centreM: readonly [number, number];
+  /** Oval half-width ACROSS the fairway (lateral, X), metres. */
+  radiusXM: number;
+  /** Oval half-length DOWNRANGE (Z), metres. */
+  radiusZM: number;
+}
+
+/**
+ * Fairway bunkers (M9.6) — sand ovals, one each side of the corridor, placed
+ * where slices and hooks actually land. ONE block feeds both the sim capture
+ * (systems/ballistics.ts: point-in-ellipse test, sand friction, landing plug)
+ * and the ground-shader paint (view/ground.ts), so what you see is exactly
+ * what catches the ball. Pure geometry + numbers: deterministic, no RNG.
+ */
+export interface BunkersConfig {
+  /** Master switch: false = no sand capture and no sand paint (pre-M9.6 behaviour). */
+  enabled: boolean;
+  /**
+   * The bunker ovals. The sim tests every oval; the ground shader paints the
+   * first 4 (MAX_PAINTED_BUNKERS in view/ground.ts).
+   */
+  ovals: readonly BunkerOvalConfig[];
+  /** Sand floor colour (CSS hex, sRGB) — the pale sand key. */
+  sandColor: string;
+  /** Inner-wall shade colour (CSS hex, sRGB) — the darker sand the shadowed wall band blends to. */
+  sandRimColor: string;
+  /**
+   * M9.6 concave read (painted shading ONLY — the terrain mesh stays exactly flat in
+   * the corridor): radial depth of the dish, 0–1. The floor darkens smoothly from the
+   * rim crest toward the centre of the bowl, so the oval reads as a hollow dish instead
+   * of a flat decal. 0 = flat sand disc.
+   */
+  sandDepthStrength: number;
+  /** Soft shadow band on the inner wall facing the camera / up-sun, 0–1 (blends the rim toward `sandRimColor`). */
+  sandWallShade: number;
+  /** Subtle bright lip crest on the far rim (as if light catches the edge), 0–1. */
+  sandLipHighlight: number;
+  /** Inner wall / lip width as a fraction of the oval radius, 0–1 (the outer ring of the oval that slopes up to the turf). */
+  sandRimWidth: number;
+  /** Outer blend into the surrounding turf, as a fraction of the oval radius (0 = hard edge). */
+  sandEdgeBlend: number;
+  /** Organic edge wobble as a fraction of the oval radius, 0–1 (0 = ruler-drawn ellipse). */
+  sandEdgeWobble: number;
+  /** Sand grain / mottle strength, 0–1. */
+  sandGrainStrength: number;
+  /**
+   * Sand roll friction: a ball ROLLING inside a bunker oval decelerates at
+   * `clubs[].rollFriction × bunkerFrictionMultiplier` (the outcome roll-class
+   * scale does not apply — sand is sand). Large on purpose: 5 × 30 m/s² =
+   * 150 m/s² on the 7-iron, so a ball rolling in at ~20 m/s stops in ≈1.3 m.
+   */
+  bunkerFrictionMultiplier: number;
+  /**
+   * Landing plug factor, 0–1: a ball LANDING inside a bunker oval has its
+   * horizontal landing speed MULTIPLIED by this (0.25 = the sand eats three
+   * quarters of the landing speed; 0 = dead stop, 1 = no cut). Its roll then
+   * continues under the sand friction above.
+   */
+  bunkerLandingSpeedCut: number;
 }
 
 /**
@@ -922,6 +1003,8 @@ export interface SceneConfig {
   trees: TreesConfig;
   /** M9 green + cup + flag + the bounded hole-out catch (PLAN §10 M9). */
   hole: HoleConfig;
+  /** M9.6 fairway bunkers: the sand ovals, their paint and the sim capture dials. */
+  bunkers: BunkersConfig;
   /** The ball at real scale (PLAN.md §13). */
   ball: {
     /** Ball radius, metres (43 mm diameter ⇒ 0.0215 m). */
@@ -1514,7 +1597,33 @@ export const config: GameConfig = {
         clothColor: '#d94f45', // M9 new key: flag cloth colour — classic red reads on green + sky
         swayAmpM: 0.09, // M9 new key: cloth sway amplitude at the free edge, metres
         swayHz: 1.1, // M9 new key: cloth sway frequency, Hz
+        fadeStartM: 50, // M9.6 new key: flag distance fade — full colour within this camera distance, metres
+        fadeGoneM: 180, // M9.6 new key: flag distance fade — fully mixed into the sky colour at this camera distance, metres (never shouts from the tee/arc view)
       },
+    },
+    // M9.6 fairway bunkers (new keys): two sand ovals, one each side of the corridor,
+    // placed from measured seeded landings (7-iron, noise-neutral): a slice lands at
+    // ≈ (+21.4 m, 85.4 m) and rests at ≈ (+24.2 m, 90.2 m) → the RIGHT bunker sits at
+    // (+22, −90); a hook lands at ≈ (−20.5 m, 101.3 m) and rests at ≈ (−23.3 m, 107.0 m)
+    // → the LEFT bunker sits at (−22, −105). Both ovals are 9 m across × 16 m along.
+    // The sim (sand friction + landing plug) and the ground shader read this block.
+    bunkers: {
+      enabled: true, // M9.6 new key: bunkers on/off (false = pre-M9.6 fairway behaviour)
+      ovals: [
+        { centreM: [-22, -105], radiusXM: 4.5, radiusZM: 8 }, // M9.6 new key: LEFT bunker — catches the hook (lands ≈ −20.5 m, 101 m; straddles the left fairway edge)
+        { centreM: [22, -90], radiusXM: 4.5, radiusZM: 8 }, // M9.6 new key: RIGHT bunker — catches the slice (lands ≈ +21.4 m, 85 m; the fairway edge bulges right here, so it sits on the right side of the fairway)
+      ],
+      sandColor: '#e6d7a3', // M9.6 new key: pale sand floor colour
+      sandRimColor: '#b49b63', // M9.6 new key: inner-wall shade colour (the shadowed rim band blends to this)
+      sandDepthStrength: 0.32, // M9.6 new key: concave read — radial darkening at the centre of the dish, 0–1 (painted shading only; terrain stays flat)
+      sandWallShade: 0.62, // M9.6 new key: concave read — shadow band strength on the inner wall facing the camera / up-sun, 0–1
+      sandLipHighlight: 0.55, // M9.6 new key: concave read — bright lip crest strength on the far rim, 0–1
+      sandRimWidth: 0.3, // M9.6 new key: inner wall width as a fraction of the oval radius
+      sandEdgeBlend: 0.1, // M9.6 new key: outer blend into the surrounding turf, fraction of the oval radius
+      sandEdgeWobble: 0.03, // M9.6 new key: organic edge wobble, fraction of the oval radius (0 = ruler-drawn ellipse)
+      sandGrainStrength: 0.07, // M9.6 new key: sand grain / mottle strength, 0–1
+      bunkerFrictionMultiplier: 5, // M9.6 new key: sand roll decel = clubs[].rollFriction × this (30 × 5 = 150 m/s²: a ball rolling in at ~20 m/s stops in ≈1.3 m)
+      bunkerLandingSpeedCut: 0.25, // M9.6 new key: horizontal landing speed multiplier inside a bunker oval (0.25 = plugs: 23 m/s → 5.8 m/s)
     },
     ball: {
       radiusM: 0.0215, // PLAN default (§13): 43 mm diameter, real scale
@@ -1570,6 +1679,9 @@ export const config: GameConfig = {
     // M9 hole-out flourish: the shot label swaps to HOLED in the gold treatment when the ball drops in.
     holedLabel: 'HOLED', // M9 new key: flourish label text (reuses the label system)
     holedColor: '#ffd84a', // M9 new key: flourish colour — the same gold family as PERFECT
+    // M9.6 bunker flourish: the shot label swaps to BUNKER in the sand treatment when the ball rests in a bunker.
+    bunkerLabel: 'BUNKER', // M9.6 new key: flourish label text (reuses the label system)
+    bunkerColor: '#e6d7a3', // M9.6 new key: flourish colour — sand, matching scene.bunkers.sandColor
     timerBar: {
       fillColor: '#ffffff', // chosen default: clean white fill on the dark track, readable over turf and void
       pulseColor: '#ffd84a', // chosen default: warm gold while pulsing in the last swing.timerPulseSeconds

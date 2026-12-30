@@ -14,6 +14,10 @@ import { PROFILE, terrainAO, terrainHeight } from './terrain';
  *   rough   — everywhere else, coarser noise and a deeper colour;
  *   green   — an oval putting surface around the cup with its own fine mow
  *             pattern; the cup is a rimmed dark decal at the oval's centre.
+ *   bunkers — (M9.6) pale sand ovals from `scene.bunkers.ovals` (the SAME
+ *             ovals the ball sim captures on), with an organic wobbled lip, an
+ *             inner rim that shades toward the key light and an AO-darkened
+ *             floor, blended into the surrounding turf — zero extra draw calls.
  *
  * Everything is painted in one custom-injected MeshToonMaterial (same toon
  * gradient map as the rest of the stage, fogged into `scene.sky.color`) — no
@@ -29,6 +33,13 @@ import { PROFILE, terrainAO, terrainHeight } from './terrain';
 const AO_Y_M = 0.0005;
 /** M8 AO disc: texture size, px. */
 const AO_CANVAS_PX = 128;
+/**
+ * M9.6: the ground shader paints at most this many bunker ovals (uniform array size;
+ * keep in sync with `uBunkerOvals[4]` in the GLSL below). The physics test in
+ * systems/ballistics.ts reads every configured oval, so a config with more than
+ * four still captures correctly — only the paint is capped.
+ */
+const MAX_PAINTED_BUNKERS = 4;
 
 /**
  * Grid nodes along one axis: a dense core (`step` spacing over [coreLo, coreHi])
@@ -132,6 +143,21 @@ function injectTurfShader(material: THREE.MeshToonMaterial): void {
   const color = (hex: string): THREE.Color => new THREE.Color(hex);
   const greenFringeNorm = hole.greenFringeM / Math.max(0.001, Math.min(hole.greenRadiusXM, hole.greenRadiusYM));
 
+  // M9.6 bunker paint: the configured ovals packed as (cx, cz, rx, rz) vec4s; unused
+  // slots are zero-filled and never read (uBunkerCount gates the loop).
+  const bunkers = config.scene.bunkers;
+  const bunkerOvals: THREE.Vector4[] = [];
+  if (bunkers.enabled) {
+    for (const oval of bunkers.ovals) {
+      if (bunkerOvals.length >= MAX_PAINTED_BUNKERS) break;
+      if (oval.radiusXM > 0 && oval.radiusZM > 0) {
+        bunkerOvals.push(new THREE.Vector4(oval.centreM[0], oval.centreM[1], oval.radiusXM, oval.radiusZM));
+      }
+    }
+  }
+  const bunkerCount = bunkerOvals.length;
+  while (bunkerOvals.length < MAX_PAINTED_BUNKERS) bunkerOvals.push(new THREE.Vector4(0, 0, 0, 0));
+
   material.onBeforeCompile = (shader) => {
     shader.uniforms.uFairwayA = { value: color(turf.fairwayColorA) };
     shader.uniforms.uFairwayB = { value: color(turf.fairwayColorB) };
@@ -175,6 +201,23 @@ function injectTurfShader(material: THREE.MeshToonMaterial): void {
     };
     shader.uniforms.uCupCentre = { value: new THREE.Vector2(hole.cupCentreM[0], hole.cupCentreM[1]) };
     shader.uniforms.uMottleScale = { value: turf.mottleScaleM };
+    shader.uniforms.uSandColor = { value: color(bunkers.sandColor) };
+    shader.uniforms.uSandRimColor = { value: color(bunkers.sandRimColor) };
+    shader.uniforms.uBunkerOvals = { value: bunkerOvals };
+    shader.uniforms.uBunkerCount = { value: bunkerCount };
+    // uBunkerLook = (rimWidth, edgeBlend, edgeWobble, depthStrength);
+    // uBunkerShade = (wallShade, lipHighlight, grainStrength) — the M9.6 concave-read dials.
+    shader.uniforms.uBunkerLook = {
+      value: new THREE.Vector4(
+        bunkers.sandRimWidth,
+        bunkers.sandEdgeBlend,
+        bunkers.sandEdgeWobble,
+        bunkers.sandDepthStrength,
+      ),
+    };
+    shader.uniforms.uBunkerShade = {
+      value: new THREE.Vector3(bunkers.sandWallShade, bunkers.sandLipHighlight, bunkers.sandGrainStrength),
+    };
 
     shader.vertexShader = `attribute float aShade;
 varying vec2 vWorldXZ;
@@ -206,6 +249,12 @@ uniform vec4 uGreenGeom;
 uniform vec3 uGreenLook;
 uniform vec2 uCupCentre;
 uniform float uMottleScale;
+uniform vec3 uSandColor;
+uniform vec3 uSandRimColor;
+uniform vec4 uBunkerOvals[4];
+uniform int uBunkerCount;
+uniform vec4 uBunkerLook;
+uniform vec3 uBunkerShade;
 varying vec2 vWorldXZ;
 varying float vTurfShade;
 
@@ -269,6 +318,58 @@ vec3 turfColor(vec2 p) {
   float rim = 1.0 - smoothstep(uGreenLook.y, uGreenLook.y + uGreenLook.z, cd);
   vec3 rimCol = mix(col, uCupRimColor, rim);
   col = mix(rimCol, uCupColor, inCup);
+
+  // M9.6 fairway bunkers: pale sand ovals driven by the SAME ovals the sim captures on
+  // (uBunkerOvals = centre xz + radii xy, metres), painted as a shallow CONCAVE dish
+  // (painted shading only — the terrain mesh stays exactly flat in the corridor):
+  //   - the edge is wobbled outward by a small deterministic two-lobe wave (never a
+  //     ruler-drawn decal; it always covers the physics oval);
+  //   - uBunkerLook = (rimWidth, edgeBlend, edgeWobble, depthStrength): the floor
+  //     darkens smoothly from the rim crest toward the centre (depthStrength → the
+  //     hollow reads at chase distance without going black);
+  //   - uBunkerShade = (wallShade, lipHighlight, grainStrength): the inner wall band
+  //     (outer rimWidth of the oval) carries a soft shadow on the side facing the
+  //     camera / up-sun (axis = world XZ ≈ +x, +z → the near rim), and a subtle bright
+  //     lip crest on the far rim (light catching the edge, axis ≈ −z);
+  //   - the rim fades into the surrounding turf over edgeBlend outside e = 1.
+  // No extra draw calls, no post-processing.
+  if (uBunkerCount > 0) {
+    float bE = 8.0;            // smallest wobbled ellipse distance (1.0 = the rim)
+    vec2 bN = vec2(0.0);       // outward ellipse normal (world XZ) of that oval
+    for (int i = 0; i < 4; i++) {
+      if (i >= uBunkerCount) break;
+      vec4 o = uBunkerOvals[i];
+      vec2 q = (p - o.xy) / o.zw;
+      float r = length(q);
+      if (r > 1e-4) {
+        float ang = atan(q.y, q.x);
+        float lobe = 0.5 + 0.25 * sin(3.0 * ang + float(i) * 1.9 + 0.6) + 0.25 * sin(5.0 * ang + float(i) * 3.1 + 2.2);
+        float warped = r / (1.0 + uBunkerLook.z * clamp(lobe, 0.0, 1.0));
+        if (warped < bE) {
+          bE = warped;
+          bN = normalize(q / o.zw + vec2(1e-6));
+        }
+      }
+    }
+    if (bE < 1.0 + uBunkerLook.y) {
+      float grain = gvnoise(p / (uMottleScale * 0.55) + 41.3) * 0.65 + gvnoise(p / (uMottleScale * 0.22) + 17.9) * 0.35;
+      vec3 sand = uSandColor * (1.0 + (grain - 0.5) * 2.0 * uBunkerShade.z);
+      // (1) Radial depth: darken from the rim crest down into the dish floor (centre = deepest).
+      float bowl = 1.0 - smoothstep(0.08, 1.0, bE);
+      sand *= 1.0 - uBunkerLook.w * bowl;
+      // (2) Soft shadow band on the inner wall facing the camera / up-sun (+x, +z).
+      float wall = smoothstep(1.0 - uBunkerLook.x, 1.0, bE);
+      float axis = dot(bN, vec2(0.45, 0.9));
+      float nearWall = smoothstep(-0.1, 0.85, axis);
+      sand = mix(sand, uSandRimColor, wall * nearWall * uBunkerShade.x);
+      // (3) Subtle bright lip crest on the far rim (light catches the edge).
+      float farCrest = smoothstep(1.0 - uBunkerLook.x * 0.6, 1.0, bE) * smoothstep(0.05, -0.8, axis);
+      sand = mix(sand, uSandColor * 1.12, farCrest * uBunkerShade.y);
+      // Blend into the surrounding turf over edgeBlend outside the rim.
+      float cover = 1.0 - smoothstep(1.0, 1.0 + uBunkerLook.y, bE);
+      col = mix(col, sand, cover);
+    }
+  }
   return col;
 }
 ${shader.fragmentShader}`;

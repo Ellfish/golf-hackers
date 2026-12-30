@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { config } from '../src/config.ts';
 import { classifyOutcome, zoneFixtures, type Outcome } from '../src/systems/impact-model.ts';
 import { createRng, type Rng } from '../src/systems/rng.ts';
-import { createBallSim, solveLaunch, type LaunchParams } from '../src/systems/ballistics.ts';
+import { createBallSim, inBunker, solveLaunch, type LaunchParams } from '../src/systems/ballistics.ts';
 import { createTrailBuffer } from '../src/systems/trail.ts';
 
 /**
@@ -16,6 +16,25 @@ import { createTrailBuffer } from '../src/systems/trail.ts';
 const club = config.clubs.find((c) => c.id === config.activeClubId) ?? config.clubs[0]!;
 const physics = config.physics;
 const DEG = Math.PI / 180;
+
+// M9.6 bunker surface: the configured ovals + dials, recomputed here independently of
+// the implementation (plain point-in-ellipse math on the ground plane).
+const bunkers = config.scene.bunkers;
+const BUNKER_OVALS = bunkers.enabled
+  ? bunkers.ovals.filter((o) => o.radiusXM > 0 && o.radiusZM > 0)
+  : [];
+const SAND_DECEL = Math.max(1e-6, club.rollFriction * Math.max(0, bunkers.bunkerFrictionMultiplier));
+const LANDING_CUT = Math.min(1, Math.max(0, bunkers.bunkerLandingSpeedCut));
+
+/** Independent point-in-ellipse test (boundary included) on the ground plane (x, z). */
+function inBunkerOval(x: number, z: number): boolean {
+  for (const o of BUNKER_OVALS) {
+    const dx = (x - o.centreM[0]) / o.radiusXM;
+    const dz = (z - o.centreM[1]) / o.radiusZM;
+    if (dx * dx + dz * dz <= 1) return true;
+  }
+  return false;
+}
 const NOISE_RNG: Rng = () => 0.5; // u = 0.5 ⇒ noise factors exactly 1
 const throwingRng: Rng = () => {
   throw new Error('RNG must not be drawn for this shot');
@@ -519,14 +538,56 @@ function expectedFlight(plan: LaunchParams) {
   const apex = (vy0 * vy0) / (2 * g) + (y0 - r); // rise above the tee + tee clearance
   const landSpeed = Math.hypot(lvx, lvz);
 
-  // Roll: stops straight along the landing horizontal velocity at v²/(2f).
+  // Roll: the path is a straight ray along the landing horizontal velocity (deceleration
+  // is always along the travel direction). M9.6 bunker surface:
+  //   1. touchdown INSIDE an oval → horizontal landing speed × LANDING_CUT, then the
+  //      plug rolls out under SAND_DECEL only;
+  //   2. touchdown on turf → grass decel (plan.rollDecel) until the ray first enters an
+  //      oval (ellipse quadratic) or stops; from the rim on, SAND_DECEL.
   let rollDistance = 0;
+  let rollTime = 0;
+  let entryDistance = Infinity; // ray distance from touchdown to the sand rim (0 = landed in sand)
+  let endedInBunker = BUNKER_OVALS.length > 0 && inBunkerOval(lx, lz);
   let fx = lx;
   let fz = lz;
   if (plan.rollDecel > 0 && landSpeed > 0) {
-    rollDistance = (landSpeed * landSpeed) / (2 * plan.rollDecel);
-    fx = lx + (lvx / landSpeed) * rollDistance;
-    fz = lz + (lvz / landSpeed) * rollDistance;
+    const ux = lvx / landSpeed;
+    const uz = lvz / landSpeed;
+    if (endedInBunker) {
+      entryDistance = 0;
+      const plugged = landSpeed * LANDING_CUT;
+      rollDistance = (plugged * plugged) / (2 * SAND_DECEL);
+      rollTime = plugged / SAND_DECEL;
+    } else {
+      const grassStop = (landSpeed * landSpeed) / (2 * plan.rollDecel);
+      let firstEntry = Infinity;
+      for (const o of BUNKER_OVALS) {
+        const ox = (lx - o.centreM[0]) / o.radiusXM;
+        const oz = (lz - o.centreM[1]) / o.radiusZM;
+        const vx = ux / o.radiusXM;
+        const vz = uz / o.radiusZM;
+        const A = vx * vx + vz * vz;
+        const B = 2 * (ox * vx + oz * vz);
+        const C = ox * ox + oz * oz - 1;
+        const disc = B * B - 4 * A * C;
+        if (disc <= 0) continue;
+        const s = (-B - Math.sqrt(disc)) / (2 * A); // near root = entry distance along the ray
+        if (s > 0 && s < grassStop && s < firstEntry) firstEntry = s;
+      }
+      if (firstEntry < Infinity) {
+        entryDistance = firstEntry;
+        const speedAtRim = Math.sqrt(Math.max(0, landSpeed * landSpeed - 2 * plan.rollDecel * firstEntry));
+        const sandRoll = (speedAtRim * speedAtRim) / (2 * SAND_DECEL);
+        rollDistance = firstEntry + sandRoll;
+        rollTime = (landSpeed - speedAtRim) / plan.rollDecel + speedAtRim / SAND_DECEL;
+        endedInBunker = true; // SAND_DECEL always stops the ball before the far rim
+      } else {
+        rollDistance = grassStop;
+        rollTime = landSpeed / plan.rollDecel;
+      }
+    }
+    fx = lx + ux * rollDistance;
+    fz = lz + uz * rollDistance;
   }
   return {
     tLand,
@@ -534,11 +595,16 @@ function expectedFlight(plan: LaunchParams) {
     apex,
     landSpeed,
     rollDistance,
+    rollTime,
+    entryDistance,
+    endedInBunker,
     total: Math.hypot(fx, fz),
     lateral: fx,
     downrange: -fz,
     landingLateral: lx,
     landingDownrange: -lz,
+    landingVelX: lvx,
+    landingVelZ: lvz,
   };
 }
 
@@ -713,7 +779,13 @@ test('roll classes: perfect rolls longer than slice; friction scaling matches co
     hook.vz + hook.lateralAccel * Math.sin(hook.startDirDeg * DEG) * hookExp.tLand,
   );
   close(hookExp.landSpeed, hookLandingSpeed, 1e-9);
-  close(hookExp.rollDistance, (hookLandingSpeed * hookLandingSpeed) / (2 * hook.rollDecel), 1e-9);
+  // M9.6: the hook fixture lands INSIDE the left bunker — its horizontal landing speed is
+  // plugged (× bunkerLandingSpeedCut) and it stops under the sand friction
+  // (clubs[].rollFriction × bunkerFrictionMultiplier), not the grass roll-class friction.
+  assert.equal(inBunkerOval(hookExp.landingLateral, -hookExp.landingDownrange), true, 'hook lands in the left bunker');
+  const hookPluggedSpeed = hookLandingSpeed * LANDING_CUT;
+  close(hookExp.rollDistance, (hookPluggedSpeed * hookPluggedSpeed) / (2 * SAND_DECEL), 1e-9);
+  assert.ok(hookExp.rollDistance > 0 && hookExp.rollDistance < 0.25, `sand plugs the hook (rolls ${hookExp.rollDistance.toFixed(3)} m)`);
 });
 
 test('frame pacing does not change the result (fixed substeps + exact stop)', () => {
@@ -827,7 +899,9 @@ test('trail sampling: fixed sim clock, frame-rate independent, ends at the resti
   // Pooled: never more than `anim.trail.points`; the count is ~total time × sampleHz + 1.
   assert.ok(n <= config.anim.trail.points);
   const exp = expectedFlight(plan);
-  const totalSeconds = exp.tLand + (plan.rollDecel > 0 ? exp.landSpeed / plan.rollDecel : 0);
+  // M9.6: the roll time is surface-aware (this slice lands in the right bunker: the plug
+  // is only ≈0.04 s of sand roll instead of ≈0.48 s of grass roll).
+  const totalSeconds = exp.tLand + exp.rollTime;
   const expectedCount = 1 + Math.min(config.anim.trail.points - 1, Math.floor(totalSeconds * config.anim.trail.sampleHz)) + 1;
   // (tee point + fixed-clock samples + the closing resting point, capped by the pool)
   assert.ok(Math.abs(n - Math.min(config.anim.trail.points, expectedCount)) <= 1, `trail count ${n} ≈ ${expectedCount}`);
@@ -860,4 +934,256 @@ test('trail sampling: fixed sim clock, frame-rate independent, ends at the resti
   missSim.launch(solveLaunch(classifyOutcome(0, 0.96), 0, 0.96, throwingRng), missTrail);
   missSim.step(0.5);
   assert.equal(missTrail.count, 0);
+});
+
+// ---------------------------------------------------------------------------
+// M9.6 bunker surface — capture mechanics (closed-form oracle above)
+// ---------------------------------------------------------------------------
+
+test('M9.6 bunker config defaults: two ovals (±22 m, 16 m x 9 m) + sand dials', () => {
+  assert.equal(bunkers.enabled, true);
+  assert.equal(bunkers.ovals.length, 2);
+  assert.deepEqual(bunkers.ovals.map((o) => [...o.centreM]), [[-22, -105], [22, -90]]);
+  for (const o of bunkers.ovals) {
+    assert.equal(o.radiusXM, 4.5); // 9 m across
+    assert.equal(o.radiusZM, 8); // 16 m along
+  }
+  assert.equal(bunkers.sandColor, '#e6d7a3');
+  assert.equal(bunkers.bunkerFrictionMultiplier, 5);
+  assert.equal(bunkers.bunkerLandingSpeedCut, 0.25);
+  assert.equal(SAND_DECEL, club.rollFriction * 5, 'sand decel = clubs[].rollFriction x bunkerFrictionMultiplier');
+  assert.equal(config.ui.bunkerLabel, 'BUNKER');
+  assert.equal(config.ui.bunkerColor, bunkers.sandColor);
+});
+
+test('M9.6 inBunker: pure point-in-ellipse test (boundary included, deterministic, no RNG)', () => {
+  // Measured seeded landings/rests of the slice and hook fixtures (noise-neutral) sit inside their ovals.
+  for (const [x, z] of [[21.35, -85.37], [24.22, -90.19], [-20.45, -101.28], [-23.28, -107.01]]) {
+    assert.equal(inBunker(x, z), true, `(${x}, ${z}) is sand`);
+  }
+  // Straight shots, the green, heel/toe misses and the midpoint between the bunkers are turf.
+  for (const [x, z] of [[0, 0], [0, -160], [0, -184.9], [8.26, -129.37], [-8.73, -136.52], [22, -105], [-22, -90], [34, -90], [-34, -105]]) {
+    assert.equal(inBunker(x, z), false, `(${x}, ${z}) is turf`);
+  }
+  // Ellipse boundary: on the axis exactly at the radius is inside; a hair beyond is outside.
+  for (const o of BUNKER_OVALS) {
+    const [cx, cz] = o.centreM;
+    assert.equal(inBunker(cx, cz), true);
+    assert.equal(inBunker(cx + o.radiusXM, cz), true, 'boundary included');
+    assert.equal(inBunker(cx - o.radiusXM, cz), true);
+    assert.equal(inBunker(cx, cz + o.radiusZM), true);
+    assert.equal(inBunker(cx, cz - o.radiusZM), true);
+    assert.equal(inBunker(cx + o.radiusXM + 1e-9, cz), false);
+    assert.equal(inBunker(cx, cz + o.radiusZM + 1e-9), false);
+    // Inside the corner box but outside the ellipse: (0.71·rx, 0.71·rz) -> 2·0.71^2 > 1.
+    assert.equal(inBunker(cx + 0.71 * o.radiusXM, cz + 0.71 * o.radiusZM), false);
+    assert.equal(inBunker(cx + 0.7 * o.radiusXM, cz + 0.7 * o.radiusZM), true);
+  }
+  // Pure: repeated calls agree (no state, no RNG).
+  assert.equal(inBunker(21.35, -85.37), inBunker(21.35, -85.37));
+});
+
+test('M9.6 landing plug: touchdown in sand multiplies horizontal landing speed by bunkerLandingSpeedCut; flight untouched', () => {
+  for (const [name, fx, side] of [['slice', 0.75, 1], ['hook', -0.75, -1]] as const) {
+    const plan = solveLaunch(classifyOutcome(fx, 0), fx, 0, NOISE_RNG);
+    const exp = expectedFlight(plan);
+    assert.equal(exp.endedInBunker, true, `${name}: lands in a bunker`);
+    assert.equal(exp.entryDistance, 0, `${name}: touchdown point itself is sand`);
+    assert.equal(inBunkerOval(exp.landingLateral, -exp.landingDownrange), true);
+    close(exp.carry, plan.carryM, 1e-9, `${name}: carry pinned (flight untouched)`);
+    // Sim: speed right after touchdown = closed-form landing velocity x cut.
+    const sim = createBallSim();
+    sim.launch(plan);
+    let guard = 0;
+    while (!sim.landed && guard < 20000) {
+      sim.step(1 / 120);
+      guard += 1;
+    }
+    assert.equal(sim.landed, true);
+    assert.equal(sim.phase, 'roll', `${name}: roll class is not 'none'`);
+    close(sim.vx, exp.landingVelX * LANDING_CUT, 1e-9, `${name}: plugged landing vx`);
+    close(sim.vz, exp.landingVelZ * LANDING_CUT, 1e-9, `${name}: plugged landing vz`);
+    close(Math.hypot(sim.vx, sim.vz), exp.landSpeed * LANDING_CUT, 1e-9, `${name}: landing speed x bunkerLandingSpeedCut`);
+    close(sim.apexM, exp.apex, 1e-6, `${name}: apex latch untouched`);
+    const touchdownX = sim.x;
+    const touchdownZ = sim.z;
+    while (sim.phase === 'roll' && guard < 40000) {
+      sim.step(1 / 120);
+      guard += 1;
+    }
+    assert.equal(sim.phase, 'stopped');
+    const rolled = Math.hypot(sim.x - touchdownX, sim.z - touchdownZ);
+    close(rolled, exp.rollDistance, 1e-9, `${name}: plug roll-out length`);
+    close(rolled, (exp.landSpeed * LANDING_CUT) ** 2 / (2 * SAND_DECEL), 1e-9, `${name}: sand plug = pluggedSpeed^2 / (2 * sand decel)`);
+    assert.ok(rolled > 0 && rolled < 1, `${name}: plugs inside 1 m of the landing point (${rolled.toFixed(3)} m)`);
+    assert.equal(inBunker(sim.x, sim.z), true, `${name}: comes to rest in the sand`);
+    assert.equal(Math.sign(sim.x), side, `${name}: the correct side's bunker`);
+    close(sim.distanceM, exp.total, 1e-9, `${name}: frozen distance = bunker total`);
+    assert.ok(sim.distanceM < plan.carryM + 0.5, `${name}: counter stops just past carry (${sim.distanceM.toFixed(2)} m vs carry ${plan.carryM.toFixed(2)} m)`);
+  }
+});
+
+test('M9.6 bunker roll friction: a ball rolling in decelerates at clubs[].rollFriction x bunkerFrictionMultiplier and stops within ~2 m of the rim', () => {
+  // Hook fixture with the angle scatter pushed to its +extreme (u3 = 1): the ball lands
+  // at ~(-16.5, -102.0), just RIGHT of the left bunker, and rolls across the rim into it.
+  const values = [0.5, 0.5, 1];
+  let calls = 0;
+  const plan = solveLaunch(classifyOutcome(-0.75, 0), -0.75, 0, () => values[calls++] ?? 0.5);
+  assert.equal(calls, 3);
+  const exp = expectedFlight(plan);
+  assert.equal(inBunkerOval(exp.landingLateral, -exp.landingDownrange), false, 'lands on turf beside the bunker');
+  assert.equal(exp.endedInBunker, true, 'rolls into the bunker');
+  assert.ok(exp.entryDistance > 0.5 && exp.entryDistance < 4, `rim entry after ${exp.entryDistance.toFixed(2)} m of turf roll`);
+
+  const speedAtRim = Math.sqrt(exp.landSpeed ** 2 - 2 * plan.rollDecel * exp.entryDistance);
+  const sandRoll = (speedAtRim ** 2) / (2 * SAND_DECEL);
+  close(exp.rollDistance, exp.entryDistance + sandRoll, 1e-9);
+  assert.ok(sandRoll > 0.5 && sandRoll < 2, `sand stops it within ~2 m of the rim (${sandRoll.toFixed(2)} m)`);
+  // The sand is much grippier than the grass roll-class friction it replaced.
+  const grassRoll = (exp.landSpeed ** 2) / (2 * plan.rollDecel);
+  assert.ok(exp.rollDistance < grassRoll * 0.75, `bunker roll ${exp.rollDistance.toFixed(2)} m < grass roll ${grassRoll.toFixed(2)} m`);
+  assert.equal(inBunkerOval(exp.lateral, -exp.downrange), true, 'comes to rest on sand');
+
+  const run = runSim(plan, 1 / 60);
+  assert.equal(run.phaseAtEnd, 'stopped');
+  assert.equal(run.landed, true);
+  close(run.finalDistance, exp.total, 1e-9, 'sim final distance = closed form (turf then sand)');
+  close(run.finalLateral, exp.lateral, 1e-9);
+  close(run.finalDownrange, exp.downrange, 1e-9);
+  assert.equal(inBunker(run.finalLateral, -run.finalDownrange), true, 'sim rests on sand');
+  close(run.finalApex, exp.apex, 1e-6);
+  // Frame pacing does not change the roll-in result either.
+  for (const dt of [1 / 120, 1 / 30, 0.05]) {
+    const paced = runSim(plan, dt);
+    close(paced.finalDistance, run.finalDistance, 1e-9, `roll-in distance at dt=${dt}`);
+    close(paced.finalLateral, run.finalLateral, 1e-9, `roll-in lateral at dt=${dt}`);
+  }
+});
+
+test('M9.6 bunkers leave straight shots and mild misses alone (perfect/good/thin/high-face, heel/toe)', () => {
+  // Straight fixtures: identical grass-only closed form, no bunker involved.
+  for (const fixture of zoneFixtures) {
+    if (fixture.region === 'miss' || fixture.region === 'slice' || fixture.region === 'hook' || fixture.region === 'shank') continue;
+    const plan = solveLaunch(classifyOutcome(fixture.x, fixture.y), fixture.x, fixture.y, NOISE_RNG);
+    const exp = expectedFlight(plan);
+    assert.equal(exp.endedInBunker, false, `${fixture.name}: never touches sand`);
+    const grassRoll = (exp.landSpeed ** 2) / (2 * plan.rollDecel);
+    close(exp.rollDistance, grassRoll, 1e-9, `${fixture.name}: grass roll-out formula unchanged`);
+    const run = runSim(plan, 1 / 60);
+    close(run.finalDistance, exp.total, 1e-9, `${fixture.name}: unchanged total (${exp.total.toFixed(2)} m)`);
+    assert.equal(inBunker(run.finalLateral, -run.finalDownrange), false, `${fixture.name}: rests on turf`);
+  }
+  // The headline numbers the user sees: perfect 185 m / apex 30 m, good 166 m.
+  const perfectRun = runSim(solveLaunch(classifyOutcome(0, 0), 0, 0, throwingRng), 1 / 60);
+  assert.equal(Math.round(perfectRun.finalDistance), 185, 'perfect distance unchanged (185 m)');
+  assert.equal(Math.round(perfectRun.finalApex), 30, 'perfect apex unchanged (30 m)');
+  close(perfectRun.finalDistance, 184.9, 1e-2, 'perfect resting point = the cup (184.90 m)');
+  const goodRun = runSim(solveLaunch(classifyOutcome(0.2, 0), 0.2, 0, NOISE_RNG), 1 / 60);
+  assert.equal(Math.round(goodRun.finalDistance), 166, 'good distance unchanged (166 m)');
+  // Mild heel/toe misses (x = ±0.4 … ±0.6) across the full noise/scatter envelope stay out of both ovals.
+  for (const x of [-0.6, -0.55, -0.5, -0.45, -0.4, 0.4, 0.45, 0.5, 0.55, 0.6]) {
+    for (const [u1, u2, u3] of [[0.5, 0.5, 0.5], [0, 0, 0], [1, 1, 1], [1, 1, 0], [0, 0, 1]]) {
+      const vals = [u1, u2, u3];
+      let k = 0;
+      const plan = solveLaunch(classifyOutcome(x, 0), x, 0, () => vals[k++] ?? 0.5);
+      const exp = expectedFlight(plan);
+      assert.equal(exp.endedInBunker, false, `mild miss x=${x}: no sand`);
+      assert.equal(inBunkerOval(exp.landingLateral, -exp.landingDownrange), false, `mild miss x=${x}: landing on turf`);
+      const run = runSim(plan, 1 / 30);
+      assert.equal(inBunker(run.finalLateral, -run.finalDownrange), false, `mild miss x=${x}: rests on turf (${run.finalLateral.toFixed(1)}, ${(-run.finalDownrange).toFixed(1)})`);
+      if (Math.abs(x) <= 0.5) {
+        // The fixture-scale heel/toe miss (~±8 m, up to ~±12 m with scatter + noise at the
+        // worst corner): still clear of the bunker line (inner lips at ±17.5 m).
+        assert.ok(Math.abs(run.finalLateral) < 14, `mild miss x=${x}: stays near the centre (lateral ${run.finalLateral.toFixed(1)} m)`);
+      }
+    }
+  }
+});
+
+test('M9.6 the two default ovals catch the measured slice/hook landings (seed 42 sweep, deterministic, no RNG in the sim)', () => {
+  const play = (seed: number, fx: number) => {
+    // Mirror the live draw order: [0..7] at swing start, then [8] carry, [9] apex, [10] scatter.
+    const rng = createRng(seed);
+    for (let i = 0; i < 8; i += 1) rng();
+    const plan = solveLaunch(classifyOutcome(fx, 0), fx, 0, rng);
+    const sim = createBallSim();
+    sim.launch(plan);
+    let guard = 0;
+    let landingX = NaN;
+    let landingZ = NaN;
+    while ((sim.phase === 'flight' || sim.phase === 'roll') && guard < 40000) {
+      const wasLanded = sim.landed;
+      sim.step(1 / 120);
+      guard += 1;
+      if (!wasLanded && sim.landed) {
+        landingX = sim.x;
+        landingZ = sim.z;
+      }
+    }
+    return { plan, sim, landingX, landingZ, exp: expectedFlight(plan) };
+  };
+
+  // Seed 42 (the reference session): the slice lands in the RIGHT bunker, the hook in the LEFT.
+  const s42 = play(42, 0.75);
+  assert.equal(inBunker(s42.landingX, s42.landingZ), true, 'seed 42 slice lands in sand');
+  assert.equal(inBunker(s42.sim.x, s42.sim.z), true, 'seed 42 slice rests in sand');
+  assert.ok(s42.sim.x > 0, 'slice -> right bunker');
+  const sliceEntryDist = Math.hypot(s42.sim.x - s42.landingX, s42.sim.z - s42.landingZ);
+  assert.ok(sliceEntryDist < 2, `slice stops within ~2 m of entry (${sliceEntryDist.toFixed(2)} m)`);
+  assert.equal(s42.exp.endedInBunker, true);
+  assert.equal(s42.exp.entryDistance, 0);
+  close(s42.sim.distanceM, s42.exp.total, 1e-9, 'slice frozen distance = closed form');
+  assert.ok(s42.sim.distanceM < s42.plan.carryM + 0.5, `distance counter stops just past carry (${s42.sim.distanceM.toFixed(2)} vs carry ${s42.plan.carryM.toFixed(2)})`);
+  assert.ok(s42.sim.distanceM < 92, 'slice total is reduced by the bunker (was ~93.4 m on turf)');
+
+  const h42 = play(42, -0.75);
+  assert.equal(inBunker(h42.landingX, h42.landingZ), true, 'seed 42 hook lands in sand');
+  assert.ok(h42.sim.x < 0, 'hook -> left bunker');
+  assert.equal(inBunker(h42.sim.x, h42.sim.z), true, 'seed 42 hook rests in sand');
+  const hookEntryDist = Math.hypot(h42.sim.x - h42.landingX, h42.sim.z - h42.landingZ);
+  assert.ok(hookEntryDist < 2, `hook stops within ~2 m of entry (${hookEntryDist.toFixed(2)} m)`);
+  close(h42.sim.distanceM, h42.exp.total, 1e-9, 'hook frozen distance = closed form');
+  assert.ok(h42.sim.distanceM < h42.plan.carryM + 0.5, `hook counter stops just past carry (${h42.sim.distanceM.toFixed(2)} vs carry ${h42.plan.carryM.toFixed(2)})`);
+  assert.ok(h42.sim.distanceM < 107, 'hook total is reduced by the bunker (was ~109.5 m on turf)');
+
+  // Determinism: the same seed reproduces the identical resting point bit-for-bit.
+  const s42b = play(42, 0.75);
+  assert.equal(s42b.sim.x, s42.sim.x);
+  assert.equal(s42b.sim.z, s42.sim.z);
+  assert.equal(s42b.sim.distanceM, s42.sim.distanceM);
+
+  // All five scatter positions of each fixture (u3 = 0 … 1) end in the correct bunker:
+  // most plug on touchdown; the ones landing just outside roll in across the rim and stop on sand.
+  for (const [fx, side] of [[0.75, 1], [-0.75, -1]] as const) {
+    for (let step = 0; step <= 4; step += 1) {
+      const u3 = step / 4;
+      const vals = [0.5, 0.5, u3];
+      let k = 0;
+      const plan = solveLaunch(classifyOutcome(fx, 0), fx, 0, () => vals[k++] ?? 0.5);
+      const run = runSim(plan, 1 / 60);
+      assert.equal(run.phaseAtEnd, 'stopped');
+      assert.equal(Math.sign(run.finalLateral), side, `fixture ${fx} u3=${u3}: correct side`);
+      assert.equal(inBunker(run.finalLateral, -run.finalDownrange), true, `fixture ${fx} u3=${u3}: rests in sand`);
+      close(run.finalDistance, expectedFlight(plan).total, 1e-9);
+    }
+  }
+
+  // Seeded sweep (100 sessions): every hook and almost every slice ends in its side's bunker;
+  // no shot ever ends in the opposite bunker.
+  let sliceIn = 0;
+  let hookIn = 0;
+  for (let seed = 1; seed <= 100; seed += 1) {
+    const s = play(seed, 0.75);
+    const h = play(seed, -0.75);
+    if (inBunker(s.sim.x, s.sim.z)) {
+      sliceIn += 1;
+      assert.ok(s.sim.x > 0, `seed ${seed}: slice rests in the RIGHT bunker`);
+    }
+    if (inBunker(h.sim.x, h.sim.z)) {
+      hookIn += 1;
+      assert.ok(h.sim.x < 0, `seed ${seed}: hook rests in the LEFT bunker`);
+    }
+  }
+  assert.ok(sliceIn >= 90, `slice seeds resting in a bunker: ${sliceIn}/100`);
+  assert.ok(hookIn >= 98, `hook seeds resting in a bunker: ${hookIn}/100`);
 });

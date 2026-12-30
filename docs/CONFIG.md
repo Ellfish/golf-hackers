@@ -8,6 +8,7 @@ Every tunable in Golf Hackers lives in one typed file, [`src/config.ts`](../src/
 - **Invariants worth keeping:** `zones.goodRadiusPct = 100 / rings.radiusMultiple` (good zone = the ball's silhouette); `scene.fog.flightFarM ≤ camera.farM`; `render.fallbackPixelRatio ≤ render.pixelRatioCap`; `swing.driftLayers.weights` summing to 1.
 - **M8 (art lift) keys are marked "M8"** — new visual knobs (ball rim/gloss/normal map, ring glow, trail glow, contact burst/squash, landing juice, baked AO) plus re-tuned lighting/fog/dimple values. The plan's constraints hold: no post-processing pipeline, AO is baked texture/vertex gradients only, and every effect is in-material or CSS. See the commit message for the full old → new list.
 - **M9 (The Hole) keys are marked "M9"** — the world build: sky, clouds, valley terrain, grass zones (fairway → fringe → rough), the instanced forest, the green/cup/flag and the bounded hole-out catch. Changed existing values are documented old → new inline; the stripe keys moved from `scene.ground` to `scene.turf` (same values). The plan's constraints still hold: no post-processing, AO = baked vertex colour only, the corridor is the exactly-flat physics plane.
+- **M9.6 keys are marked "M9.6"** — fairway bunkers (`scene.bunkers`: two sand ovals + the sand capture dials `bunkerFrictionMultiplier` / `bunkerLandingSpeedCut`, painted concave in the ground shader), the BUNKER flourish (`ui.bunkerLabel` / `ui.bunkerColor`) and the flag distance fade (`scene.hole.flag.fadeStartM` / `fadeGoneM`). No bunker changes to PLAN.md/PROMPT.md; the trail hardening added no keys.
 - Presentation-only constants that are *not* in `config.ts` (CSS animation timings, layout sizes) are listed at the end.
 
 World axes: **+X = right, +Y = up, −Z = downrange** (camera sits behind the ball at +Z).
@@ -382,8 +383,31 @@ The green is an oval around the cup centre, painted in the ground shader with it
 | `flag.clothLengthM` / `clothHeightM` | m | `0.85` / `0.55` | Flag cloth size. |
 | `flag.clothColor` | CSS hex | `'#d94f45'` | Cloth colour — classic red reads on green + sky. |
 | `flag.swayAmpM` / `swayHz` | m / Hz | `0.09` / `1.1` | Cloth sway amplitude at the free edge / frequency (cheap in-material vertex wave). |
+| `flag.fadeStartM` / `flag.fadeGoneM` | m | `50` / `180` | **M9.6 flag distance fade (replaces the blanket `fog: false` exemption):** full colour while the camera is within `fadeStartM` of the flag, then an in-material mix toward `scene.sky.color`, fully sky-coloured at `fadeGoneM` (essentially invisible). The flag materialises as the drone approaches the green and never shouts from the tee / arc / far-chase views. `fog` stays false — the fade is its own curve, not the 0.5–3.4 m tee fog. Pixel probe: flag-red present at 40 m, 0 red pixels from ~100 m, pure sky at 180 m. |
 
-The pole and cloth are deliberately **fog-exempt** (`fog: false`), like the ball and the trail, so the flag reads clearly in the chase and arc views at any distance. Note the tee framing's frustum tops out below horizontal, so the flag (and everything past ~7 m) is geometrically outside it — the tee view is ball + rings + near turf dissolving into haze.
+The pole and cloth keep `fog: false` (the tee fog is a near-field dissolve), and the M9.6 distance fade replaces it: both materials mix their final colour toward the sky colour between `flag.fadeStartM` and `flag.fadeGoneM` (in the fragment shader, in linear working space, before the output colour-space conversion — so at `fadeGoneM` the output equals the sky background exactly). Note the tee framing's frustum tops out below horizontal, so the flag (and everything past ~7 m) is geometrically outside it — the tee view is ball + rings + near turf dissolving into haze; in the arc view the flag at ~185 m is fully faded.
+
+### Fairway bunkers — `scene.bunkers` (M9.6)
+
+Two sand ovals, one each side of the corridor, placed from measured seeded landings (7-iron, noise-neutral): the slice fixture lands at ≈ (+21.4 m, 85.4 m downrange) and rests at ≈ (+24.2 m, 90.2 m) → the RIGHT bunker sits at (+22, −90); the hook fixture lands at ≈ (−20.5 m, 101.3 m) and rests at ≈ (−23.3 m, 107.0 m) → the LEFT bunker sits at (−22, −105). Each oval is 9 m across × 16 m along. ONE config block feeds both the sim capture (`systems/ballistics.ts`) and the ground-shader paint (`view/ground.ts`) — what you see is exactly what catches the ball. The terrain mesh stays flat (painted shading only; the corridor is the physics plane).
+
+| Key | Units | Default | What it does |
+|---|---|---|---|
+| `enabled` | boolean | `true` | Master switch: false = no sand capture and no sand paint (pre-M9.6 fairway behaviour). |
+| `ovals[]` | `{ centreM: [x, z]; radiusXM; radiusZM }` | `[-22, -105]` and `[22, -90]`, `4.5` / `8` each | The bunker ovals (centre + lateral/downrange radii, metres). The sim tests every oval with a pure point-in-ellipse check ((x−cx)/rx)² + ((z−cz)/rz)² ≤ 1, boundary included, no RNG); the ground shader paints the first 4. |
+| `sandColor` | CSS hex | `'#e6d7a3'` | Pale sand floor colour. |
+| `sandRimColor` | CSS hex | `'#b49b63'` | Inner-wall shade colour — the shadowed wall band blends the sand toward this. |
+| `sandDepthStrength` | 0–1 | `0.32` | **Concave read:** radial depth darkening at the centre of the dish (the floor darkens smoothly from the rim crest toward the middle). 0 = flat sand disc. |
+| `sandWallShade` | 0–1 | `0.62` | **Concave read:** soft shadow band on the inner wall facing the camera / up-sun. |
+| `sandLipHighlight` | 0–1 | `0.55` | **Concave read:** subtle bright lip crest on the far rim (light catching the edge). |
+| `sandRimWidth` | fraction of oval radius | `0.3` | Inner wall / lip width (the outer ring of the oval that slopes up to the turf). |
+| `sandEdgeBlend` | fraction of oval radius | `0.1` | Outer blend into the surrounding turf (0 = hard decal edge). |
+| `sandEdgeWobble` | fraction of oval radius | `0.03` | Organic two-lobe edge wobble (outward only, so the paint always covers the physics oval); 0 = ruler-drawn ellipse. |
+| `sandGrainStrength` | 0–1 | `0.07` | Sand grain / mottle strength. |
+| `bunkerFrictionMultiplier` | × | `5` | **Sand roll friction:** a ball rolling inside a bunker oval decelerates at `clubs[].rollFriction × bunkerFrictionMultiplier` (the roll-class scale does not apply — sand is sand). 30 × 5 = 150 m/s² on the 7-iron: a ball rolling in at ~20 m/s stops in ≈ 1.3 m. The roll direction never changes, so the rim crossing distance is solved exactly (ellipse quadratic) and the rest of that substep runs on sand; stopping stays analytic (frame-pacing independent). |
+| `bunkerLandingSpeedCut` | 0–1 | `0.25` | **Landing plug:** a ball LANDING inside a bunker oval has its horizontal landing speed multiplied by this (0.25 = three quarters of the speed is eaten by the sand; 0 = dead stop, 1 = no cut). Its roll then continues under the sand friction above, so it plugs within ≈ 0.1 m of the pitch mark. Flight (carry/apex/curve) and the RNG draw order are untouched. |
+
+A ball that ends up resting in a bunker shows the **BUNKER** flourish (`ui.bunkerLabel` / `ui.bunkerColor`) — a flow-layer one-shot check of the resting point (the same pattern as HOLED); no state-machine or sim-outcome changes. Mild heel/toe misses (±8 m at ~130–140 m), straight shots and the green all sit clear of both ovals. In a 300-seed sweep of the 7-iron fixtures, 97% of slices and 100% of hooks came to rest in their side's bunker.
 
 ### Ball — `scene.ball` (real scale: 43 mm)
 
@@ -481,6 +505,8 @@ Signs (PLAN.md decision #1): heel / slice start LEFT then curve RIGHT; toe / hoo
 
 On landing the ball rolls with its horizontal landing speed and decelerates at `clubs[].rollFriction × outcomes.rollFrictionScale[rollClass]`. `'none'` stops dead on landing (chunk, miss). Distance counter = carry + roll.
 
+**Bunkers (M9.6):** on the ground plane the surface switches inside the `scene.bunkers.ovals` ellipses — a ball LANDING in one has its horizontal landing speed × `scene.bunkers.bunkerLandingSpeedCut`, and a ball ROLLING inside one decelerates at `clubs[].rollFriction × scene.bunkers.bunkerFrictionMultiplier` instead of the formula above (the roll-class scale does not apply in sand). Everything else (flight, outcomes, counters, RNG draws) is untouched: a bunkered shot's distance counter simply stops sooner.
+
 | Key | Units | Default | What it does |
 |---|---|---|---|
 | `outcomes.rollFrictionScale.long` | × | `0.7` | Long runners (perfect, thin, top): lowest friction, most roll. |
@@ -566,6 +592,8 @@ Layout, sizes and CSS animation timings live in `src/styles/`; these are the tun
 | `readyPromptKey` | string | `'press any key to swing'` | READY prompt wording on mouse / keyboard devices. Never names a specific key (P and R are hidden). |
 | `holedLabel` | string | `'HOLED'` | **M9:** the hole-out flourish — when the ball drops into the cup, the shot label's text swaps to this (reusing the label system exactly: same element, same persistence through RESULT → FLY-BACK). |
 | `holedColor` | CSS hex | `'#ffd84a'` | **M9:** the flourish's gold treatment — the same gold family as PERFECT, with a soft pop + glow on the word (styles/ui.css `.shot-label__word.is-holed`). |
+| `bunkerLabel` | string | `'BUNKER'` | **M9.6:** the bunker flourish — when the ball comes to rest in a bunker oval, the shot label's text swaps to this (the same label system as HOLED: same element, same persistence through RESULT → FLY-BACK). |
+| `bunkerColor` | CSS hex | `'#e6d7a3'` | **M9.6:** the flourish's sand treatment (matching `scene.bunkers.sandColor`), with a soft pop + sand glow on the word (styles/ui.css `.shot-label__word.is-bunker`). |
 | `timerBar.fillColor` | CSS hex | `'#ffffff'` | Timer-bar fill while draining normally. |
 | `timerBar.pulseColor` | CSS hex | `'#ffd84a'` | Fill / glow colour while pulsing in the last `swing.timerPulseSeconds`. |
 

@@ -79,8 +79,16 @@ export interface Stage {
   setViewport(widthPx: number, heightPx: number): void;
   /** Ball stopped: start the trail's post-stop fade-out over `anim.trail.fadeSeconds`. */
   freezeTrail(): void;
-  /** Empties the trail and restores full ribbon opacity (launch / READY). */
+  /** Empties the trail and restores full ribbon opacity (launch / READY / SWING). */
   clearTrail(): void;
+  /**
+   * M9.6 (user review): arms/disarms the trail's live-ball virtual head. main.ts sets
+   * it true ONLY while the simulation is in flight/roll (and not while the hole-out
+   * drop tween owns the ball's display pose); in every other phase the ribbon ends at
+   * its last buffer point (the exact resting spot), so the head can never bridge
+   * stale buffer points to the re-teed ball in READY / SWING / FLY-BACK.
+   */
+  setTrailHead(active: boolean): void;
   /**
    * M5: starts the club sweep at t = 0 toward the marker's final position
    * (`x`, `y` in ring-radius units). Captures the aiming rig's current
@@ -231,6 +239,8 @@ export function createStage(trailBuffer: TrailBuffer): Stage {
   let liveBallX = 0;
   let liveBallY = 0;
   let liveBallZ = 0;
+  /** M9.6: true only while the virtual head may be attached (sim in flight/roll). */
+  let trailHeadActive = false;
   /** CSS viewport height, px (M8: the dust sprites' world→pixel size conversion). */
   let viewportHeightPx = 1;
 
@@ -277,7 +287,14 @@ export function createStage(trailBuffer: TrailBuffer): Stage {
         if (trailFade <= 0) trailFading = false;
       }
       trail.setFade(trailFade);
-      trail.sync(liveBallX, liveBallY, liveBallZ);
+      // M9.6 (user review): attach the live-ball virtual head ONLY while the ball is
+      // actually flying/rolling; otherwise the ribbon ends at its last buffer point (the
+      // exact resting position pushed on stop), so no phase can draw a spurious segment.
+      if (trailHeadActive) {
+        trail.sync(liveBallX, liveBallY, liveBallZ);
+      } else {
+        trail.sync();
+      }
     },
 
     setAim: (x: number, y: number): void => {
@@ -335,6 +352,10 @@ export function createStage(trailBuffer: TrailBuffer): Stage {
     clearTrail: (): void => {
       trailFade = 1;
       trailFading = false;
+    },
+
+    setTrailHead: (active: boolean): void => {
+      trailHeadActive = active;
     },
 
     startClubSwing: (x: number, y: number): void => {

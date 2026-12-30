@@ -118,6 +118,9 @@ export function createSwingState(ctx: GameContext, next: SwingNext): SwingState 
     enter(): void {
       ctx.outcome = null;
       ctx.shot = null;
+      // M9.6 (user review): defensive clear — a live swing never sits beside a remnant
+      // of the previous shot's ribbon, whatever path led here (READY already clears).
+      ctx.clearTrail();
 
       // New swing starts at rest: clear leftover drag force, but keep any active
       // pointer (the tap that started a touch swing) so it can steer straight away.

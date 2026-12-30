@@ -86,6 +86,24 @@ import type { TrailBuffer } from './trail';
  * distance from the tee (√(x² + z²)) and is frozen once stopped; lateral offset
  * = x. Apex = latched max of (y − radius), never decreases.
  *
+ * --- Bunker surface (M9.6) --------------------------------------------------
+ * Two fairway bunker ovals live in `config.scene.bunkers.ovals` (centre + radii
+ * on the ground plane). The surface test is a pure point-in-ellipse check —
+ * ((x−cx)/rx)² + ((z−cz)/rz)² ≤ 1 — deterministic, no RNG, no state:
+ *   - LANDING: a ball whose touchdown point is inside an oval has its horizontal
+ *     landing velocity multiplied by `bunkerLandingSpeedCut` (sand plugs) before
+ *     the roll starts.
+ *   - ROLLING: inside an oval the deceleration is
+ *     `clubs[].rollFriction × bunkerFrictionMultiplier` (not roll-class scaled);
+ *     outside it is the plan's `rollDecel` as before. The roll direction never
+ *     changes, so the path is a straight segment: when a substep's segment
+ *     crosses an oval boundary the crossing distance is solved exactly from the
+ *     ellipse quadratic and the rest of the substep is finished on the other
+ *     surface. A ball that stops inside the substep stops analytically at
+ *     v²/(2f) with that surface's f — frame pacing never changes the result.
+ * Everything else (flight, outcomes, counters, RNG draw order) is untouched:
+ * a bunkered shot's distance counter simply stops sooner.
+ *
  * --- Trail sampling (M4) ----------------------------------------------------
  * If a TrailBuffer is passed to `launch`, the simulation pushes the ball
  * position into it on the fixed substep clock: the tee position at launch, then
@@ -149,6 +167,30 @@ function clampSignedUnit(value: number): number {
 
 function lerp(a: number, b: number, t: number): number {
   return a + (b - a) * t;
+}
+
+/**
+ * Bunker surface (M9.6): pure point-in-ellipse test against `config.scene.bunkers.ovals`
+ * on the ground plane (x, z in metres, +X right, −Z downrange). An oval with centre
+ * (cx, cz) and radii (rx, rz) contains the point when ((x−cx)/rx)² + ((z−cz)/rz)² ≤ 1
+ * (boundary included). Disabled bunkers (`scene.bunkers.enabled = false`) or non-positive
+ * radii never capture. Deterministic, no RNG. Shared by the sim (sand friction + landing
+ * plug) and the flow layer (the BUNKER flourish reads the ball's resting point).
+ */
+export function inBunker(x: number, z: number): boolean {
+  const bunkers = config.scene.bunkers;
+  if (!bunkers.enabled) return false;
+  const ovals = bunkers.ovals;
+  for (let i = 0; i < ovals.length; i += 1) {
+    const oval = ovals[i]!;
+    const rx = oval.radiusXM;
+    const rz = oval.radiusZM;
+    if (!(rx > 0) || !(rz > 0)) continue;
+    const dx = (x - oval.centreM[0]) / rx;
+    const dz = (z - oval.centreM[1]) / rz;
+    if (dx * dx + dz * dz <= 1) return true;
+  }
+  return false;
 }
 
 /** Tee clearance = launch height above the ground-contact plane (tee.heightM − tee.seatDepthM), metres. */
@@ -340,6 +382,82 @@ export function createBallSim(): BallSim {
   /** Trail sample interval in fixed substeps (8 at the defaults: 120 Hz / 15 Hz). */
   const sampleEverySubsteps = Math.max(1, Math.round(substepHz / Math.max(1e-6, config.anim.trail.sampleHz)));
 
+  // --- M9.6 bunker surface: snapshot the configured ovals + dials once ----------
+  // (config is a static snapshot; keeping them in closures keeps the hot path
+  // allocation-free and immune to accidental config mutation mid-shot.)
+  interface SandOval {
+    readonly cx: number;
+    readonly cz: number;
+    readonly rx: number;
+    readonly rz: number;
+  }
+  const sandOvals: SandOval[] = [];
+  const bunkerCfg = config.scene.bunkers;
+  if (bunkerCfg.enabled) {
+    for (let i = 0; i < bunkerCfg.ovals.length; i += 1) {
+      const o = bunkerCfg.ovals[i]!;
+      if (o.radiusXM > 0 && o.radiusZM > 0) {
+        sandOvals.push({ cx: o.centreM[0], cz: o.centreM[1], rx: o.radiusXM, rz: o.radiusZM });
+      }
+    }
+  }
+  /** Sand roll deceleration, m/s²: clubs[].rollFriction × bunkerFrictionMultiplier (kept > 0: no divide-by-zero). */
+  const sandDecel = Math.max(1e-6, activeClub().rollFriction * Math.max(0, bunkerCfg.bunkerFrictionMultiplier));
+  /** Horizontal landing speed factor inside a bunker oval, 0–1 (0.25 = plugs). */
+  const landingCut = Math.min(1, Math.max(0, bunkerCfg.bunkerLandingSpeedCut));
+
+  /** Point-in-oval test against the snapshotted ovals (same rule as `inBunker`). */
+  const insideSand = (x: number, z: number): boolean => {
+    for (let i = 0; i < sandOvals.length; i += 1) {
+      const o = sandOvals[i]!;
+      const dx = (x - o.cx) / o.rx;
+      const dz = (z - o.cz) / o.rz;
+      if (dx * dx + dz * dz <= 1) return true;
+    }
+    return false;
+  };
+
+  /**
+   * Fraction (0…1] of a straight roll segment (start point, unit direction, length
+   * `dist`) at which the ball first crosses a bunker boundary. `inside` = surface at
+   * the start: an outside start returns the earliest ellipse ENTRY; an inside start
+   * returns the latest EXIT out of every oval the start point lies in (sand ends only
+   * once the ball is outside all of them). Returns 1 when the surface never changes.
+   */
+  const sandCrossing = (x: number, z: number, ux: number, uz: number, dist: number, inside: boolean): number => {
+    let crossing = 1;
+    let exit = 0;
+    for (let i = 0; i < sandOvals.length; i += 1) {
+      const o = sandOvals[i]!;
+      // q(s) = (start − centre)/radius + s·(dir/radius); |q(s)|² = 1 at the boundary.
+      const ox = (x - o.cx) / o.rx;
+      const oz = (z - o.cz) / o.rz;
+      const vx = ux / o.rx;
+      const vz = uz / o.rz;
+      const A = vx * vx + vz * vz;
+      if (A <= 0) continue;
+      const B = 2 * (ox * vx + oz * vz);
+      const C = ox * ox + oz * oz - 1;
+      const disc = B * B - 4 * A * C;
+      if (!inside) {
+        if (C <= 0 || disc <= 0) continue; // already inside this oval, or the ray misses it
+        const s = (-B - Math.sqrt(disc)) / (2 * A); // near root = entry distance
+        if (s > 0 && s < dist) {
+          const fraction = s / dist;
+          if (fraction < crossing) crossing = fraction;
+        }
+      } else {
+        if (C > 0 || disc <= 0) continue; // not inside this oval, or it never leaves it
+        const s = (-B + Math.sqrt(disc)) / (2 * A); // far root = exit distance
+        if (s < dist) {
+          const fraction = s / dist;
+          if (fraction > exit) exit = fraction;
+        }
+      }
+    }
+    return inside && exit > 0 ? exit : crossing;
+  };
+
   let phase: SimPhase = 'idle';
   let px = 0;
   let py = teeY;
@@ -416,6 +534,12 @@ export function createBallSim(): BallSim {
       pvz += az * tau;
       pvy = vyBefore - g * tau;
       landed = true;
+      // M9.6 landing plug: touchdown inside a bunker oval multiplies the horizontal
+      // landing speed by bunkerLandingSpeedCut before the roll starts.
+      if (sandOvals.length > 0 && insideSand(px, pz)) {
+        pvx *= landingCut;
+        pvz *= landingCut;
+      }
       if (rollDecel > 0) {
         phase = 'roll';
       } else {
@@ -443,30 +567,64 @@ export function createBallSim(): BallSim {
     }
   };
 
-  /** One fixed roll substep (constant deceleration along the travel direction). */
+  /**
+   * One fixed roll substep (constant deceleration along the travel direction, per
+   * surface — M9.6: turf `rollDecel` outside bunker ovals, `sandDecel` inside).
+   * The roll direction never changes, so the substep travel is a straight segment;
+   * a bunker-boundary crossing inside it is solved exactly and the remaining time
+   * is spent on the other surface. Coming to rest inside the substep is analytic
+   * (v²/(2f) with the current surface's f) so frame pacing never changes the result.
+   */
   const stepRoll = (): void => {
-    const speed = Math.sqrt(pvx * pvx + pvz * pvz);
-    if (speed <= rollDecel * h) {
-      // The ball stops inside this substep: finish analytically at v² / (2f).
-      const rollDistance = (speed * speed) / (2 * rollDecel);
-      if (speed > 0) {
-        const k = rollDistance / speed;
-        px += pvx * k;
-        pz += pvz * k;
+    let remaining = h;
+    let inside = sandOvals.length > 0 && insideSand(px, pz);
+    // pass = surface phase within this substep (grass → sand, or sand → grass);
+    // the cap keeps the loop bounded for pathological overlapping-oval configs.
+    for (let pass = 0; pass < 4 && remaining > 0; pass += 1) {
+      const speed = Math.sqrt(pvx * pvx + pvz * pvz);
+      if (speed <= 0) {
+        pvx = 0;
+        pvz = 0;
+        pvy = 0;
+        phase = 'stopped';
+        return;
       }
-      pvx = 0;
-      pvz = 0;
-      pvy = 0;
-      phase = 'stopped';
-      return;
+      const decel = inside ? sandDecel : rollDecel;
+      const stopTime = speed / decel; // whole-substep time to rest on this surface
+      const travelTime = stopTime < remaining ? stopTime : remaining;
+      const nextSpeed = speed - decel * travelTime;
+      const dist = 0.5 * (speed + nextSpeed) * travelTime;
+      const ux = pvx / speed;
+      const uz = pvz / speed;
+      // Exact boundary crossing (only when the segment actually reaches one).
+      const lam = sandOvals.length > 0 ? sandCrossing(px, pz, ux, uz, dist, inside) : 1;
+      if (lam < 1) {
+        const d = dist * lam;
+        const speedAfter = Math.sqrt(Math.max(0, speed * speed - 2 * decel * d));
+        const t = (speed - speedAfter) / decel;
+        px += ux * d;
+        pz += uz * d;
+        pvx = ux * speedAfter;
+        pvz = uz * speedAfter;
+        remaining -= t;
+        inside = !inside; // crossed the boundary exactly: finish the substep on the other surface
+        continue;
+      }
+      px += ux * dist;
+      pz += uz * dist;
+      remaining -= travelTime;
+      if (travelTime >= stopTime) {
+        // The ball comes to rest inside this substep: finish analytically.
+        pvx = 0;
+        pvz = 0;
+        pvy = 0;
+        phase = 'stopped';
+        return;
+      }
+      const scale = nextSpeed / speed;
+      pvx *= scale;
+      pvz *= scale;
     }
-    const nextSpeed = speed - rollDecel * h;
-    const k = ((speed + nextSpeed) * 0.5 * h) / speed;
-    px += pvx * k;
-    pz += pvz * k;
-    const scale = nextSpeed / speed;
-    pvx *= scale;
-    pvz *= scale;
   };
 
   return {
