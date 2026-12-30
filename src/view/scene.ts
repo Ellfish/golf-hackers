@@ -224,6 +224,13 @@ export function createStage(trailBuffer: TrailBuffer): Stage {
   const fadeSeconds = Math.max(0, config.anim.trail.fadeSeconds);
   let trailFade = 1;
   let trailFading = false;
+  // M9.4 (user review): the live ball display position, remembered so the trail
+  // ribbon can extend to it every frame (a smooth virtual head) instead of
+  // lagging the last 15 Hz sample and snapping forward four times a second —
+  // that 15 Hz head pumping was the flicker a few ball-widths behind the ball.
+  let liveBallX = 0;
+  let liveBallY = 0;
+  let liveBallZ = 0;
   /** CSS viewport height, px (M8: the dust sprites' world→pixel size conversion). */
   let viewportHeightPx = 1;
 
@@ -270,7 +277,7 @@ export function createStage(trailBuffer: TrailBuffer): Stage {
         if (trailFade <= 0) trailFading = false;
       }
       trail.setFade(trailFade);
-      trail.sync();
+      trail.sync(liveBallX, liveBallY, liveBallZ);
     },
 
     setAim: (x: number, y: number): void => {
@@ -287,6 +294,9 @@ export function createStage(trailBuffer: TrailBuffer): Stage {
 
     setBall: (x: number, y: number, z: number): void => {
       ball.setPose(x, y, z);
+      liveBallX = x;
+      liveBallY = y;
+      liveBallZ = z;
     },
 
     spinBall: (dt: number, vx: number, vz: number): void => {

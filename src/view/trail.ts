@@ -37,8 +37,11 @@ export interface TrailView {
   setViewport(widthPx: number, heightPx: number): void;
   /** Post-stop fade factor: 1 = fully visible, 0 = fully faded. */
   setFade(fade: number): void;
-  /** Re-uploads the ribbon from the trail buffer (safe to call every frame). */
-  sync(): void;
+  /** Re-uploads the ribbon from the trail buffer (safe to call every frame).
+   *  M9.4: when the live ball position is given, the ribbon extends to it as a
+   *  per-frame VIRTUAL HEAD — smooth attachment at render rate instead of the
+   *  15 Hz buffer-sample snap (the head-flicker fix). */
+  sync(headX?: number, headY?: number, headZ?: number): void;
 }
 
 /**
@@ -128,7 +131,9 @@ const FRAGMENT_SHADER = /* glsl */ `
 export function createTrailView(buffer: TrailBuffer): TrailView {
   const maxPoints = buffer.capacity;
   const vertsPerPoint = 4;
-  const maxVertices = maxPoints * vertsPerPoint;
+  // M9.4: one extra point of capacity for the live-ball virtual head.
+  const pointCapacity = maxPoints + 1;
+  const maxVertices = pointCapacity * vertsPerPoint;
   const trailCfg = config.anim.trail;
 
   // --- Geometry: 4 vertices per trail point, indexed as one triangle list ----
@@ -140,7 +145,7 @@ export function createTrailView(buffer: TrailBuffer): TrailView {
   const side = new Float32Array(maxVertices);
   const alpha = new Float32Array(maxVertices);
 
-  for (let i = 0; i < maxPoints; i += 1) {
+  for (let i = 0; i < pointCapacity; i += 1) {
     const v = i * vertsPerPoint;
     side[v] = -CORE_SIDE;
     side[v + 1] = CORE_SIDE;
@@ -150,12 +155,12 @@ export function createTrailView(buffer: TrailBuffer): TrailView {
 
   // Three quads per ribbon segment (point i → point i + 1): the core band plus
   // a glow skirt on each side of it.
-  const indexCount = Math.max(0, maxPoints - 1) * 18;
+  const indexCount = Math.max(0, pointCapacity - 1) * 18;
   const IndexArray = maxVertices > 65535 ? Uint32Array : Uint16Array;
   const indices = new IndexArray(indexCount);
   {
     let base = 0;
-    for (let i = 0; i < maxPoints - 1; i += 1) {
+    for (let i = 0; i < pointCapacity - 1; i += 1) {
       const a = i * vertsPerPoint;
       const b = a + vertsPerPoint;
       // Quad writer: (l0, r0, l1, r1) → two triangles.
@@ -227,9 +232,14 @@ export function createTrailView(buffer: TrailBuffer): TrailView {
       fade = value < 0 ? 0 : value > 1 ? 1 : value;
     },
 
-    sync(): void {
+    sync(headX?: number, headY?: number, headZ?: number): void {
       const count = buffer.count;
-      if (count < 2 || fade <= 0) {
+      // M9.4 (user review): the optional virtual head extends the ribbon to the
+      // LIVE ball position each frame — a smooth render-rate attachment instead
+      // of the 15 Hz sample lag/snap that flickered just behind the ball.
+      const hasHead = headX !== undefined && headY !== undefined && headZ !== undefined;
+      const total = count >= 2 ? (hasHead ? count + 1 : count) : 0;
+      if (total < 2 || fade <= 0) {
         mesh.visible = false;
         return;
       }
@@ -237,23 +247,31 @@ export function createTrailView(buffer: TrailBuffer): TrailView {
 
       const points = buffer.positions;
       const tail = trailCfg.tailOpacity;
-      const last = count - 1;
+      const lastBuffer = count - 1;
 
-      for (let i = 0; i < count; i += 1) {
-        const i3 = i * 3;
-        const prev3 = (i > 0 ? i - 1 : 0) * 3;
-        const next3 = (i < last ? i + 1 : last) * 3;
-        // Static gradient along the ribbon: oldest point = tailOpacity, newest = 1.
-        const pointAlpha = (tail + (1 - tail) * (i / last)) * fade;
-        const px = points[i3]!;
-        const py = points[i3 + 1]!;
-        const pz = points[i3 + 2]!;
+      for (let i = 0; i < total; i += 1) {
+        const virtual = i === count; // the live-ball head point (only when hasHead)
+        const bi = virtual ? lastBuffer : i;
+        const i3 = bi * 3;
+        // prev: the previous written point; self at the first.
+        const prevB = i > 0 ? i - 1 : bi;
+        const prev3 = prevB * 3;
+        // next: the next written point. The last BUFFER point points into the
+        // live head (a smooth tangent into the ball); the head's next is itself.
+        const nextB = virtual ? bi : i + 1 < total ? i + 1 : bi;
+        const nextIsHead = !virtual && nextB === count;
+        // Static gradient along the ribbon: oldest buffer point = tailOpacity,
+        // newest (incl. the virtual head) = 1.
+        const pointAlpha = (virtual ? 1 : tail + (1 - tail) * (i / lastBuffer)) * fade;
+        const px = virtual ? headX! : points[i3]!;
+        const py = virtual ? headY! : points[i3 + 1]!;
+        const pz = virtual ? headZ! : points[i3 + 2]!;
         const qx = points[prev3]!;
         const qy = points[prev3 + 1]!;
         const qz = points[prev3 + 2]!;
-        const rx = points[next3]!;
-        const ry = points[next3 + 1]!;
-        const rz = points[next3 + 2]!;
+        const rx = nextIsHead ? headX! : points[nextB * 3]!;
+        const ry = nextIsHead ? headY! : points[nextB * 3 + 1]!;
+        const rz = nextIsHead ? headZ! : points[nextB * 3 + 2]!;
         for (let s = 0; s < vertsPerPoint; s += 1) {
           const v = i * vertsPerPoint + s;
           const v3 = v * 3;
@@ -274,7 +292,7 @@ export function createTrailView(buffer: TrailBuffer): TrailView {
       prevAttr.needsUpdate = true;
       nextAttr.needsUpdate = true;
       alphaAttr.needsUpdate = true;
-      geometry.setDrawRange(0, (count - 1) * 18);
+      geometry.setDrawRange(0, (total - 1) * 18);
     },
   };
 }
