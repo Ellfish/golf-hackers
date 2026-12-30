@@ -539,6 +539,7 @@ function boot(): void {
     if (holeOut.consumeCatch()) {
       stage.freezeTrail();
       ui.showHoled();
+      ui.recordHoledShot();
     }
 
     // 2b. M9.6 bunker flourish (flow layer only, no sim/state changes): one-shot when

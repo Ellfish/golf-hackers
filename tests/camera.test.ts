@@ -717,6 +717,8 @@ function makeMachine(zoneName: string, opts: { arcView?: boolean; seed?: number 
       hideOutcome(): void {
         log.hiddenLabels.push({ t: now });
       },
+      recordShot(): void {},
+      recordHoledShot(): void {},
       resetCounters(): void {
         log.counterResets.push({ t: now });
       },

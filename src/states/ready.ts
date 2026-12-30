@@ -2,7 +2,7 @@ import type { GameContext, GameState } from './game-state';
 
 /**
  * READY state (M3 + M4, PLAN.md §4) — ball teed and a device-adaptive prompt
- * ("press any key to swing" / "tap to swing", see systems/ui.ts).
+ * ("PRESS ANY KEY TO SWING" / "TAP TO SWING", see systems/ui.ts).
  *
  * M4 reset (instant, camera stays static): the ball is re-teed at the origin,
  * the blob shadow is restored, the flight/roll simulation returns to idle, the

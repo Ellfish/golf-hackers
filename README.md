@@ -25,7 +25,7 @@ npm run typecheck  # tsc --noEmit only
 
 | Input | When | What it does |
 |---|---|---|
-| Any key / tap | READY | Start the swing. The prompt reads "tap to swing" on touch devices and "press any key to swing" on keyboard/mouse devices. |
+| Any key / tap | READY | Start the swing. The prompt reads "TAP TO SWING" on touch devices and "PRESS ANY KEY TO SWING" on keyboard/mouse devices. |
 | Arrow keys / WASD | SWING | Steer the impact marker (combined; diagonals normalised). The on-screen key cluster lights up. |
 | Touch / mouse drag | SWING | Relative-drag steering — drag speed maps to steering force. The same tap that starts a swing carries straight on into a drag. |
 | Any key / tap | RESULT | Skip the rest of the result hold. A flying shot still flies home (FLY-BACK, ≈ 1.5 s); a whiff (MISS) goes straight to READY. One gesture never both skips and starts the next swing — a held key's auto-repeat is ignored; a fresh keydown / tap is needed to start from READY. |

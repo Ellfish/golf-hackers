@@ -101,6 +101,10 @@ export interface UiOverlay {
   showBunker(): void;
   /** Hides the shot label (READY / next swing start). */
   hideOutcome(): void;
+  /** Increments the session's running "SHOTS" count (survives R aborts and re-tees; resets only on page reload). */
+  recordShot(): void;
+  /** Increments the session's running "HOLED" count (survives R aborts and re-tees; resets only on page reload). */
+  recordHoledShot(): void;
   /** Zeroes the distance + apex counters and writes "0" to both (READY). */
   resetCounters(): void;
   /**
@@ -183,8 +187,8 @@ const TOUCH_POINTER_MEDIA_QUERY = '(hover: none) and (pointer: coarse)';
 
 /**
  * READY prompt (PLAN §4): a single pill with device-adaptive wording —
- * `ui.readyPromptTouch` ("tap to swing") on touch / coarse-pointer devices,
- * `ui.readyPromptKey` ("press any key to swing") everywhere else. Detection is
+ * `ui.readyPromptTouch` ("TAP TO SWING") on touch / coarse-pointer devices,
+ * `ui.readyPromptKey` ("PRESS ANY KEY TO SWING") everywhere else. Detection is
  * the same `(hover: none) and (pointer: coarse)` signal the M2 touch hint uses,
  * and it is reactive: a `change` listener swaps the text if a docked tablet
  * switches between touch and pointer modes. Deliberately nothing else — the
@@ -314,6 +318,38 @@ export function createUiOverlay(): UiOverlay {
 
   // Counter math (systems/counters.ts): damped toward the targets at anim.counterLerp, apex latched.
   const counters = createCounters(config.anim.counterLerp);
+
+  // --- Session totals: always-visible bottom-right "SHOTS" / "HOLED" ---
+  // These live for the whole page session: unlike resetCounters() (per-shot distance
+  // / apex), they are never cleared by READY, FLY-BACK, re-tees or R aborts — only a
+  // full tab refresh resets them.
+  const sessionTotals = document.createElement('div');
+  sessionTotals.className = 'session-totals';
+  sessionTotals.setAttribute('aria-hidden', 'true');
+
+  const createTotalRow = (label: string, valueId: string): { row: HTMLElement; value: HTMLElement } => {
+    const row = document.createElement('div');
+    row.className = 'session-totals__row';
+    const caption = document.createElement('span');
+    caption.className = 'session-totals__caption';
+    caption.textContent = label;
+    const value = document.createElement('span');
+    value.id = valueId;
+    value.className = 'session-totals__num';
+    value.textContent = '0';
+    row.appendChild(caption);
+    row.appendChild(value);
+    return { row, value };
+  };
+
+  const shotsTotal = createTotalRow('SHOTS', 'total-shots');
+  const holedTotal = createTotalRow('HOLED', 'total-holed');
+  sessionTotals.appendChild(shotsTotal.row);
+  sessionTotals.appendChild(holedTotal.row);
+  layer.appendChild(sessionTotals);
+
+  let totalShots = 0;
+  let totalHoled = 0;
 
   // --- M7 state cache + timer-bar safe-area measurements ----------------------
   // `currentState` mirrors layer.dataset.state so updateCounters can test for
@@ -445,6 +481,16 @@ export function createUiOverlay(): UiOverlay {
     hideOutcome: (): void => {
       shotLabel.classList.remove('is-visible');
       shotWord.classList.remove('is-holed', 'is-bunker');
+    },
+
+    recordShot: (): void => {
+      totalShots += 1;
+      shotsTotal.value.textContent = String(totalShots);
+    },
+
+    recordHoledShot: (): void => {
+      totalHoled += 1;
+      holedTotal.value.textContent = String(totalHoled);
     },
 
     resetCounters: (): void => {

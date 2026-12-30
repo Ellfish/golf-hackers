@@ -109,6 +109,10 @@ export function createImpactState(ctx: GameContext, next: ImpactNext): ImpactSta
 
       // --- Contact instant ---------------------------------------------------
       contacted = true;
+      // Session total: one shot taken per completed swing-to-contact (whiffs
+      // included); R aborts before contact never count, and the total only resets
+      // on a full page refresh.
+      ctx.ui.recordShot();
       const color = config.ui.labelColors[outcome.label];
       if (outcome.region === 'miss') {
         // Whiff: the club passes over the ball, nothing is struck — no flash, no launch.

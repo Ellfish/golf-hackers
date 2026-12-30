@@ -98,6 +98,8 @@ function makeHarness(seed = SEED): Harness {
       },
       updateTimerBar(): void {},
       setSteering(): void {},
+      recordShot(): void {},
+      recordHoledShot(): void {},
       showOutcome(label: ShotLabel, color: string): void {
         log.labels.push({ label, color });
       },

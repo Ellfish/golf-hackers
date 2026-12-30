@@ -588,8 +588,8 @@ Layout, sizes and CSS animation timings live in `src/styles/`; these are the tun
 | `labelColors.HOOK` | CSS hex | `'#c08cff'` | Violet. |
 | `labelColors.SHANK` | CSS hex | `'#ff5c7a'` | Hot red-pink. |
 | `labelColors.MISS` | CSS hex | `'#c3ccd6'` | Cool grey. |
-| `readyPromptTouch` | string | `'tap to swing'` | READY prompt wording on touch / coarse-pointer devices (swapped live if the device mode changes). |
-| `readyPromptKey` | string | `'press any key to swing'` | READY prompt wording on mouse / keyboard devices. Never names a specific key (P and R are hidden). |
+| `readyPromptTouch` | string | `'TAP TO SWING'` | READY prompt wording on touch / coarse-pointer devices (swapped live if the device mode changes). |
+| `readyPromptKey` | string | `'PRESS ANY KEY TO SWING'` | READY prompt wording on mouse / keyboard devices. Never names a specific key (P and R are hidden). |
 | `holedLabel` | string | `'HOLED'` | **M9:** the hole-out flourish — when the ball drops into the cup, the shot label's text swaps to this (reusing the label system exactly: same element, same persistence through RESULT → FLY-BACK). |
 | `holedColor` | CSS hex | `'#ffd84a'` | **M9:** the flourish's gold treatment — the same gold family as PERFECT, with a soft pop + glow on the word (styles/ui.css `.shot-label__word.is-holed`). |
 | `bunkerLabel` | string | `'BUNKER'` | **M9.6:** the bunker flourish — when the ball comes to rest in a bunker oval, the shot label's text swaps to this (the same label system as HOLED: same element, same persistence through RESULT → FLY-BACK). |

@@ -321,6 +321,8 @@ function makeFlow(zoneName: string, opts: { seed?: number; arcView?: boolean } =
       hideOutcome(): void {
         log.hiddenLabels.push({ t: now });
       },
+      recordShot(): void {},
+      recordHoledShot(): void {},
       resetCounters(): void {
         log.counterResets.push({ t: now });
       },

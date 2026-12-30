@@ -135,6 +135,8 @@ function makeMachine(zoneName: string, seed = 20261229) {
       hideOutcome(): void {
         log.hiddenLabels.push({ t: now });
       },
+      recordShot(): void {},
+      recordHoledShot(): void {},
       resetCounters(): void {},
       updateCounters(distanceM: number, apexM: number): void {
         log.counterUpdates.push({ t: now, distanceM, apexM });

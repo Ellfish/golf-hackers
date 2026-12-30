@@ -51,7 +51,7 @@ Flat-shaded, low-poly cartoon: bold simple shapes, no realistic textures, whimsi
 READY ──any key/tap──▶ SWING ──timer expires──▶ IMPACT ──▶ FLIGHT ──▶ ROLL ──▶ RESULT ──▶ FLY-BACK ──▶ READY
 ```
 
-- **READY** — ball teed at origin, camera at initial framing, device-adaptive prompt: **"tap to swing"** on touch/mobile devices, **"press any key to swing"** otherwise (same coarse-pointer detection as the M2 touch hint). Any keydown or pointerdown starts the swing on every device.
+- **READY** — ball teed at origin, camera at initial framing, device-adaptive prompt: **"TAP TO SWING"** on touch/mobile devices, **"PRESS ANY KEY TO SWING"** otherwise (same coarse-pointer detection as the M2 touch hint). Any keydown or pointerdown starts the swing on every device.
 - **SWING** — timer bar drains (`swing.timerSeconds`); crosshair spawns at a random position and drifts; player herds it. **Hidden P key (decided — was open item #7):** pressing P takes the shot immediately at the current crosshair position. Desktop keyboards only, no mobile equivalent, never shown in any UI (a source-code-documented secret, like R). The full timer still runs unless P is pressed. (P, not S — S was rejected because it steers down in WASD.)
 - **IMPACT** — club face sweeps in (`anim.clubSwingMs`), outcome computed from the crosshair position sampled at expiry, rings flash the outcome colour, label pops. Whiff (MISS) plays the club passing over the ball.
 - **FLIGHT** — ball integrates the solved trajectory + lateral curve; trail follows; drone camera chases after `follow.delaySeconds`; counters count up (apex latches at its maximum, never animates back down).

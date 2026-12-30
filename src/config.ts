@@ -1674,8 +1674,8 @@ export const config: GameConfig = {
     // M3 chosen defaults: device-adaptive READY prompt (PLAN §4) — exact wording.
     // The R-restart key is a hidden testing convenience (PLAN §10 M3) — never advertised
     // in any on-screen surface.
-    readyPromptTouch: 'tap to swing',
-    readyPromptKey: 'press any key to swing',
+    readyPromptTouch: 'TAP TO SWING',
+    readyPromptKey: 'PRESS ANY KEY TO SWING',
     // M9 hole-out flourish: the shot label swaps to HOLED in the gold treatment when the ball drops in.
     holedLabel: 'HOLED', // M9 new key: flourish label text (reuses the label system)
     holedColor: '#ffd84a', // M9 new key: flourish colour — the same gold family as PERFECT
