@@ -305,7 +305,7 @@ Full loop (RESULT → fly-back → READY, any-key skip — the skip shortens the
 **M8 — art lift (Phase 3):** a presentation-only pass over everything M0–M7 built; see §11. The numbered items below are feature backlog, green-lit individually.
 
 1. Club selection — driver / wedge / putter (the config is already a table)
-2. Hazards — water, bunkers, out-of-bounds
+2. Hazards — water + out-of-bounds remain (fairway bunkers are BUILT, M9.6: two sand ovals catching ~97–100% of full slices/hooks, plugging landings and stopping roll within ~2 m, with a BUNKER flourish)
 3. Green/hole scoring (strokes, par, scorecard) — the art direction, the green/hole/flag visuals and hole-out detection are BUILT (M9); the scoring system is what remains
 4. Sound
 5. Left-handed mirror, difficulty ramp (drift speed per shot), shot history
