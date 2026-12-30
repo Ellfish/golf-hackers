@@ -323,7 +323,7 @@ The fairway is the wandering corridor (centreline + edge are seeded sines shared
 |---|---|---|---|
 | `corridorHalfWidthM` | m | `27` | Playable corridor half width about the wandering centreline — the physics plane's lateral extent (±0.6 m scatter stays well inside). |
 | `corridorStartM` / `corridorStartBlendM` | m | `0` / `10` | Corridor fade-in along the hole (rough behind the tee). |
-| `corridorEndM` | m | `191.5` | Corridor end — the green's far edge; the fringe ring closes behind the green, then rough (M9.1: was 206 + a 16 m blend that left fairway running past the green; `corridorEndBlendM` removed). |
+| `corridorEndM` | m | `197.5` | Corridor end — a thin fairway collar behind the green so the fairway wraps right around it; fringe → rough → forest beyond (M9.2: was 191.5 closed at the green, before that 206 + a 16 m blend; `corridorEndBlendM` removed). |
 | `wanderAmpM` | m | `9` | Fairway edge wander amplitude (peak centreline offset). |
 | `wanderScaleAM` / `wanderScaleBM` | m | `60` / `37` | Wavelengths of the two wander sines. |
 | `wanderWeightB` | 0–1 | `0.38` | Weight of wander sine B (A carries 1 − this). |
@@ -357,6 +357,7 @@ Two archetypes (blob canopy / stacked-cone conifer), one InstancedMesh each. The
 | `colourJitter` | 0–0.5 | `0.18` | Per-instance colour jitter (brightness + hue nudge — rows never read as planted soldiers). |
 | `backdropWidthM` / `backdropDepthM` | m | `55` / `26` | Backdrop band half width / depth behind the green (beyond green + 12 m). |
 | `backdropSpacingM` / `backdropDensityThreshold` | m / – | `4.5` / `0.15` | Backdrop grid spacing / density floor — a near-solid wall of forest behind the green, much thicker than the lining (M9.1). |
+| `liningDepthRows` / `liningRowSpacingM` | – / m | `7` / `6.5` | Rows of lining trees deep into the rough on each side / row spacing outward — a forest band framing the fairway (M9.3; was a single row). |
 | `blobShare` | 0–1 | `0.62` | Share of the blob archetype (rest are conifers). |
 
 ### The green, the cup, the flag — `scene.hole` (M9)

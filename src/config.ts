@@ -816,6 +816,10 @@ export interface TreesConfig {
   edgeOffsetM: number;
   /** ± depth jitter of the lining band, metres. */
   edgeJitterM: number;
+  /** Rows of lining trees deep into the rough on each side (M9.3: a forest band, not a single row). */
+  liningDepthRows: number;
+  /** Spacing between lining rows outward into the rough, metres. */
+  liningRowSpacingM: number;
   /** Per-tree scale range (× the archetype's base size). */
   scaleMin: number;
   scaleMax: number;
@@ -1432,7 +1436,7 @@ export const config: GameConfig = {
       corridorHalfWidthM: 27, // M9 new key: playable corridor half width about the wandering centreline, metres (the physics plane)
       corridorStartM: 0, // M9 new key: corridor fade-in along the hole, metres (0 = the tee; rough behind the tee)
       corridorStartBlendM: 10, // M9 new key: corridor fade-in blend, metres
-      corridorEndM: 191.5, // M9.1 (user review): corridor end = the green's far edge (centre 184.9 + radiusX 6.5) — the fringe ring now CLOSES behind the green, then rough, then the thick backdrop forest. Was 206 + a 16 m blend, which left fairway running past the green; corridorEndBlendM removed (the end uses the same fringe/rough blends as the sides)
+      corridorEndM: 197.5, // M9.2 (user review): a thin ~6 m fairway COLLAR behind the green (far edge 191.4) so the fairway wraps right around it — green -> fairway collar -> fringe -> rough -> the forest wall. M9.1 briefly closed it AT the green; the collar looked better. corridorEndBlendM stays removed (the end uses the same fringe/rough blends as the sides)
       wanderAmpM: 9, // M9 new key: fairway edge wander amplitude, metres (peak offset of the centreline)
       wanderScaleAM: 60, // M9 new key: wander sine A wavelength, metres
       wanderScaleBM: 37, // M9 new key: wander sine B wavelength, metres
@@ -1465,6 +1469,8 @@ export const config: GameConfig = {
       densityThreshold: 0.38, // M9 new key: density below this clears the spot (0 = wall-to-wall)
       edgeOffsetM: 4, // M9 new key: lining starts this far outside the fairway edge, metres
       edgeJitterM: 6, // M9 new key: ± depth jitter of the lining band, metres
+      liningDepthRows: 7, // M9.3 (user review): rows of trees deep into the rough on each side — a forest band framing the fairway (was a single row with a 40% second)
+      liningRowSpacingM: 6.5, // M9.3 (user review): spacing between rows outward into the rough, metres
       scaleMin: 0.8, // M9 new key: per-tree minimum scale (× archetype base)
       scaleMax: 1.35, // M9 new key: per-tree maximum scale
       colourJitter: 0.18, // M9 new key: per-instance colour jitter, 0–0.5

@@ -103,18 +103,21 @@ function placeTrees(): TreeSpot[] {
   const seed = cfg.seed;
   const rng = mulberry32(seed ^ 0x9e3779b9);
   const spots: TreeSpot[] = [];
-  const greenZ = config.scene.hole.cupCentreM[1];
 
-  // --- Lining both sides of the wandering corridor --------------------------
+  // --- Forest in the rough along both sides of the corridor ------------------
+  // M9.3 (user review): a deep multi-row band of trees filling the rough on
+  // each side — forest walls framing the fairway (was a single lining row
+  // with a 40% chance of a second). Density noise keeps groves + clearings.
+  const rowSpacing = Math.max(1.5, cfg.liningRowSpacingM);
+  const rowsOut = Math.max(1, Math.round(cfg.liningDepthRows));
   for (let s = 6; s <= cfg.rangeM; s += cfg.spacingM) {
     const z = -s;
-    const density = noise1(s / cfg.densityScaleM, seed);
-    if (density < cfg.densityThreshold) continue; // natural clearings
     for (const side of [-1, 1] as const) {
       const half = corridorHalfWidthM(z);
-      const passes = rng() < 0.4 ? 2 : 1; // occasional double row
-      for (let k = 0; k < passes; k += 1) {
-        const offset = half + cfg.edgeOffsetM + k * 3 + rng() * cfg.edgeJitterM;
+      for (let row = 0; row < rowsOut; row += 1) {
+        const density = noise1(s / cfg.densityScaleM + row * 3.7 + (side > 0 ? 11.1 : 0), seed);
+        if (density < cfg.densityThreshold) continue; // groves + clearings
+        const offset = half + cfg.edgeOffsetM + row * rowSpacing + rng() * cfg.edgeJitterM;
         const x = centerlineX(z) + side * offset + (rng() - 0.5) * 4;
         const tz = z + (rng() - 0.5) * cfg.spacingM;
         spots.push({
@@ -132,13 +135,16 @@ function placeTrees(): TreeSpot[] {
   // columns × rows GRID at its own tighter spacing, with rare noise gaps only.
   const bdSpacing = Math.max(1.5, cfg.backdropSpacingM);
   const rows = Math.max(1, Math.round(cfg.backdropDepthM / bdSpacing));
+  // M9.2 (user review): the wall starts behind the fairway collar + fringe,
+  // coupled to the corridor end so trees never stand on the fairway.
+  const bdStartZ = -(config.scene.turf.corridorEndM + config.scene.turf.fringeWidthM + 3);
   for (let x = -cfg.backdropWidthM; x <= cfg.backdropWidthM; x += bdSpacing) {
     for (let row = 0; row < rows; row += 1) {
       const density = noise1(x / (cfg.densityScaleM * 0.8) + row * 7.31 + 40.3, seed);
       if (density < cfg.backdropDensityThreshold) continue; // rare gaps only
       spots.push({
         x: x + (rng() - 0.5) * bdSpacing,
-        z: greenZ - 12 - (row + rng() * 0.8) * bdSpacing,
+        z: bdStartZ - (row + rng() * 0.8) * bdSpacing,
         scale: cfg.scaleMin + rng() * (cfg.scaleMax - cfg.scaleMin) * 1.15,
         blob: rng() < cfg.blobShare,
       });
