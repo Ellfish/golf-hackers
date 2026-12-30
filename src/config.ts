@@ -494,6 +494,14 @@ export interface AnimConfig {
      */
     edgeSoftness: number;
     /**
+     * M9.5 (user review): minimum WORLD spacing between rendered ribbon points, metres.
+     * In late roll the 15 Hz samples land centimetres apart — a cluster of near-coincident
+     * points right behind the ball whose sub-pixel segments and noisy miter joints visibly
+     * flickered. The view decimates buffer points closer than this; the virtual head always
+     * attaches to the live ball. 0 = render every sample (the flickery M4 look).
+     */
+    minPointSpacingM: number;
+    /**
      * M8: peak opacity of the glow skirt outside the core (scales with each segment's own
      * brightness, so the newest — hottest — segment blooms hardest).
      */
@@ -1274,6 +1282,7 @@ export const config: GameConfig = {
       color: '#ffffff', // M4 chosen default: clean white, same family as the ball
       tailOpacity: 0.5, // M4 chosen default: static gradient along the ribbon — oldest point (the in-frame near-tee part at the static M4 camera) at 50% alpha, newest 100%
       edgeSoftness: 0.4, // M8 new key: core feathers to 0 over the outer 40% of the half-width (0 = the M4 hard edge)
+      minPointSpacingM: 0.25, // M9.5 (user review): view-side decimation — ribbon points closer than this (world, m) are collapsed; kills the near-coincident-sample cluster behind a slow-rolling ball whose sub-pixel segments flickered. 0 = render every sample
       glowStrength: 0.35, // M8 new key: glow-skirt opacity outside the core, scaling with each segment's brightness so the newest segment reads hottest
       inkStrength: 0.45, // M9 new key: dark ink edge on the sky — pixel probe: white-on-sky core/sky ratio was 1.196 (chase) / 1.224 (arc) at 0; 0.45 gives the ribbon a readable dark rim on the sky (see M9 report)
       inkColor: '#0d2b40', // M9 new key: trail ink-edge colour — deep blue, reads against sky and turf alike

@@ -219,6 +219,9 @@ export function createTrailView(buffer: TrailBuffer): TrailView {
   mesh.renderOrder = 4; // above the opaque stage (0) + AO/shadow (1-2), below the aim rig (11+)
   mesh.visible = false;
 
+  // M9.5: scratch for the view-side decimation pass (allocation-free hot loop).
+  const keptScratch = new Int32Array(pointCapacity);
+
   let fade = 1;
 
   return {
@@ -238,8 +241,7 @@ export function createTrailView(buffer: TrailBuffer): TrailView {
       // LIVE ball position each frame — a smooth render-rate attachment instead
       // of the 15 Hz sample lag/snap that flickered just behind the ball.
       const hasHead = headX !== undefined && headY !== undefined && headZ !== undefined;
-      const total = count >= 2 ? (hasHead ? count + 1 : count) : 0;
-      if (total < 2 || fade <= 0) {
+      if (count < 1 || fade <= 0) {
         mesh.visible = false;
         return;
       }
@@ -247,22 +249,55 @@ export function createTrailView(buffer: TrailBuffer): TrailView {
 
       const points = buffer.positions;
       const tail = trailCfg.tailOpacity;
-      const lastBuffer = count - 1;
 
-      for (let i = 0; i < total; i += 1) {
-        const virtual = i === count; // the live-ball head point (only when hasHead)
-        const bi = virtual ? lastBuffer : i;
+      // M9.5 (user review): view-side decimation. In late roll the 15 Hz samples land
+      // centimetres apart; the cluster of near-coincident points right behind the ball
+      // built sub-pixel segments whose miter joints re-shuffled on every push — the
+      // flicker immediately behind the ball. Walk the buffer keeping only points at
+      // least `minPointSpacingM` (world) from the previous KEPT point; the virtual
+      // head is always written last and always attaches to the live ball.
+      const minSpacing = Math.max(0, trailCfg.minPointSpacingM);
+      const minSq = minSpacing * minSpacing;
+
+      // First pass: which buffer points are kept (0 is always kept).
+      // keptScratch[w] = buffer index of the w-th written point.
+      const keptIdx = keptScratch;
+      let keptCount = 1;
+      keptIdx[0] = 0;
+      for (let i = 1; i < count; i += 1) {
+        const k = keptIdx[keptCount - 1]!;
+        const dx = points[i * 3]! - points[k * 3]!;
+        const dy = points[i * 3 + 1]! - points[k * 3 + 1]!;
+        const dz = points[i * 3 + 2]! - points[k * 3 + 2]!;
+        if (minSq <= 0 || dx * dx + dy * dy + dz * dz >= minSq) keptIdx[keptCount++] = i;
+      }
+      // Second pass: write the kept points (+ the virtual head) into the vertex arrays.
+      // The virtual head is appended whenever it is at least minSpacing from the last
+      // kept buffer point OR it is the only thing giving the ribbon its length; when it
+      // is closer than minSpacing it REPLACES nothing — it still extends smoothly from
+      // the last kept point (that smooth 0→minSpacing growth is exactly the fix).
+      const keptCountFinal = keptCount;
+      const hasHeadNow = hasHead;
+      const total = keptCountFinal >= 1 && hasHeadNow ? keptCountFinal + 1 : keptCountFinal;
+      if (total < 2) {
+        mesh.visible = false;
+        return;
+      }
+      mesh.visible = true;
+      const denom = Math.max(1, total - 1);
+
+      for (let w = 0; w < total; w += 1) {
+        const virtual = w === keptCount; // the live-ball head point (only when hasHead)
+        const bi = virtual ? keptIdx[keptCount - 1]! : keptIdx[w]!;
         const i3 = bi * 3;
-        // prev: the previous written point; self at the first.
-        const prevB = i > 0 ? i - 1 : bi;
+        // prev: the previous WRITTEN point's buffer index; self at the first.
+        const prevB = w > 0 ? (virtual ? keptIdx[keptCount - 1]! : keptIdx[w - 1]!) : bi;
         const prev3 = prevB * 3;
-        // next: the next written point. The last BUFFER point points into the
-        // live head (a smooth tangent into the ball); the head's next is itself.
-        const nextB = virtual ? bi : i + 1 < total ? i + 1 : bi;
+        // next: the next written point. The last kept buffer point flows into the live
+        // head (a smooth tangent); the head's next is itself.
+        const nextB = virtual ? bi : w + 1 < keptCount ? keptIdx[w + 1]! : hasHeadNow ? count : bi;
         const nextIsHead = !virtual && nextB === count;
-        // Static gradient along the ribbon: oldest buffer point = tailOpacity,
-        // newest (incl. the virtual head) = 1.
-        const pointAlpha = (virtual ? 1 : tail + (1 - tail) * (i / lastBuffer)) * fade;
+        const pointAlpha = (virtual ? 1 : tail + (1 - tail) * (w / denom)) * fade;
         const px = virtual ? headX! : points[i3]!;
         const py = virtual ? headY! : points[i3 + 1]!;
         const pz = virtual ? headZ! : points[i3 + 2]!;
@@ -273,7 +308,7 @@ export function createTrailView(buffer: TrailBuffer): TrailView {
         const ry = nextIsHead ? headY! : points[nextB * 3 + 1]!;
         const rz = nextIsHead ? headZ! : points[nextB * 3 + 2]!;
         for (let s = 0; s < vertsPerPoint; s += 1) {
-          const v = i * vertsPerPoint + s;
+          const v = w * vertsPerPoint + s;
           const v3 = v * 3;
           position[v3] = px;
           position[v3 + 1] = py;
